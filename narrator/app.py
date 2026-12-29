@@ -12,12 +12,13 @@ from datetime import datetime
 from pathlib import Path
 
 import dearpygui.dearpygui as dpg
-import pymupdf as fitz  # PyMuPDF
 import requests
 
 from narrator import PROJECT_ROOT, resolve_path
 from narrator.core import character_sheet, derived_stats, dice_first_guard
+from narrator.core.document_loader import extract_pdf_text
 from narrator.core.entity_registry import fold_name
+from narrator.core.event_classifier import detect_event_type
 from narrator.core.ideas_inbox import IdeasInbox
 from narrator.core.llm_client import LLMClient
 from narrator.core.memory_manager import MemoryManager
@@ -186,23 +187,6 @@ def _proc_done(summary: str):
 # ─────────────────────────────────────────────
 #  PDF PROCESSING
 # ─────────────────────────────────────────────
-def extract_pdf_text(path: str, max_chars: int = 12000) -> str | None:
-    """Extrae texto del PDF. Devuelve None si falla (no un string de error,
-    que antes se trataba como contenido del manual y reportaba éxito)."""
-    try:
-        doc = fitz.open(path)
-        text = ""
-        for page in doc:
-            # \f separa páginas: el índice del manual cita "pág. N".
-            text += page.get_text() + "\n\f"
-            if len(text) > max_chars:
-                break
-        doc.close()
-        return text[:max_chars]
-    except Exception as e:
-        logger.error(f"Error leyendo PDF {path}: {e}", exc_info=True)
-        return None
-
 def detect_system(text: str) -> tuple[str, str]:
     """Detecta el sistema de juego. Devuelve (display_name, slug)."""
     from narrator.core.system_detection import detect_system as _detect
@@ -246,32 +230,6 @@ def format_roll_result(rolls: list[int], sides: int, modifier: int = 0) -> str:
         sign = "+" if modifier > 0 else ""
         return f"[{rolls_str}]{sign}{modifier} = {total}"
     return f"[{rolls_str}] = {total}"
-
-# ─────────────────────────────────────────────
-#  EVENT DETECTION (para PacingToneAgent)
-# ─────────────────────────────────────────────
-_EVENT_KEYWORDS: dict[str, tuple[list[str], int]] = {
-    "combate":     (["ataco", "ataca", "disparo", "golpeo", "peleo", "lucho",
-                     "combate", "hiero", "mato", "ataque", "corto", "apuñalo"], 2),
-    "persecucion": (["huyo", "escapo", "corro", "perseguido", "persigo", "fuga",
-                     "intento huir", "intento escapar"], 3),
-    "horror":      (["me aterroriza", "me aterra", "horror", "sanidad",
-                     "enloquezco", "cordura", "locura"], 3),
-    "exploracion": (["investigo", "busco", "examino", "exploro", "inspecciono",
-                     "observo", "miro alrededor", "pistas"], 1),
-    "descanso":    (["descanso", "duermo", "descansamos", "acampo",
-                     "me recupero", "recuperarse", "descansar"], 1),
-}
-
-def _detect_event_type(text: str) -> tuple[str, int]:
-    """Devuelve (event_type, intensity) a partir del texto del jugador."""
-    t = text.lower()
-    for event_type, (keywords, intensity) in _EVENT_KEYWORDS.items():
-        if any(kw in t for kw in keywords):
-            return event_type, intensity
-    return "dialogo", 1
-
-
 
 # ─────────────────────────────────────────────
 #  GUI — HELPERS
@@ -590,11 +548,8 @@ def send_message(user_text: str = None):
         # El contexto es el pedido del narrador + la acción del jugador.
         pending = state.pop("pending_roll", None)
         if pending and _narrator_service is not None:
-            last_narrator = next(
-                (m["content"] for m in reversed(state["messages"])
-                 if m.get("role") == "assistant"), "")
             resultado = _narrator_service.resolve_roll_with_costs(
-                action_text=f"{last_narrator}\n{user_text}",
+                action_text=user_text,
                 app_state=state,
                 rolls=pending["rolls"],
                 sides=pending["sides"],
@@ -612,7 +567,7 @@ def send_message(user_text: str = None):
     append_to_chat("user", user_text)
 
     if _AGENT_MODE and _narrator_service:
-        event_type, intensity = _detect_event_type(user_text)
+        event_type, intensity = detect_event_type(user_text)
         state["ultimo_evento"] = event_type
         _narrator_service.record_event(event_type, intensity)
 
@@ -659,7 +614,7 @@ def send_message(user_text: str = None):
             state.pop("resolucion_mecanica", None)
             # Capa 1: al LLM va solo la ventana reciente, no todo el historial.
             messages_to_send = ([{"role": "system", "content": system_content}]
-                                + _memory.get_working_messages(state["messages"]))
+                                + _memory.get_unsummarized_messages(state["messages"]))
 
         contract = _active_turn_contract
         if contract is not None:
@@ -1104,7 +1059,7 @@ def add_supplement_callback(sender, app_data):
     name = Path(path).name
 
     def process():
-        text = extract_pdf_text(path, max_chars=8000)
+        text = extract_pdf_text(path)
         if not text:
             _ui(lambda n=name: append_to_chat(
                 "system", f"⚠ No pude leer el suplemento: {n}. Revisá logs."))
@@ -1367,7 +1322,7 @@ def load_sheet_callback(sender, app_data):
     _proc_start(f"Leyendo planilla: {name}")
 
     def process():
-        text = extract_pdf_text(path, max_chars=15000)
+        text = extract_pdf_text(path)
         if not text:
             _ui(lambda n=name: _proc_done(f"⚠ No pude leer la planilla: {n}. Revisá logs."))
             return
