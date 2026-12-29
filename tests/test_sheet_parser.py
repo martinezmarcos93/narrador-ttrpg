@@ -37,7 +37,7 @@ class _FakeLLM:
     def __init__(self, response):
         self._response = response
 
-    def chat(self, messages):
+    def chat(self, messages, max_tokens=300):
         return self._response
 
 
@@ -54,7 +54,7 @@ def test_parse_character_sheet_respuesta_basura():
 
 def test_parse_character_sheet_llm_falla():
     class _BrokenLLM:
-        def chat(self, messages):
+        def chat(self, messages, max_tokens=300):
             raise ConnectionError("ollama caído")
 
     assert parse_character_sheet("texto", _BrokenLLM()) is None

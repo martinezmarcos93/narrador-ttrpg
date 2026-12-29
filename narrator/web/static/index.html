@@ -9,29 +9,40 @@
 <body>
   <header class="topbar">
     <h1>Narrador</h1>
-    <div class="session" aria-live="polite" id="session-status">Sin sesión</div>
+    <p id="session-status" aria-live="polite">Sin partida abierta</p>
+    <button type="button" id="leave" class="quiet" hidden>Cambiar de campaña</button>
   </header>
 
-  <main class="layout">
-    <section class="panel setup" aria-labelledby="setup-title">
-      <h2 id="setup-title">Sesión</h2>
-      <form id="session-form">
-        <label for="api-key">Clave de API (opcional en modo local)</label>
-        <input id="api-key" type="password" autocomplete="off">
-        <label for="campaign">Campaña</label>
-        <input id="campaign" value="Noches de Ceniza" required maxlength="120">
-        <label for="system">Sistema</label>
-        <select id="system">
-          <option value="vtm_v20">Vampiro V20</option>
-          <option value="wta_w20">Hombre Lobo W20</option>
-          <option value="coc_7e">La Llamada de Cthulhu 7e</option>
-          <option value="dnd_5e">D&amp;D 5e</option>
-          <option value="pathfinder_2e">Pathfinder 2e</option>
-          <option value="generic">Genérico</option>
-        </select>
-        <button type="submit">Crear sesión</button>
+  <main id="home" class="home">
+    <section class="panel" aria-labelledby="campaigns-title">
+      <h2 id="campaigns-title">Tus campañas</h2>
+      <ul id="campaigns" class="cards"></ul>
+    </section>
+
+    <section class="panel" aria-labelledby="new-title">
+      <h2 id="new-title">Campaña nueva</h2>
+      <form id="campaign-form">
+        <label for="template">Punto de partida</label>
+        <select id="template"><option value="">En blanco</option></select>
+        <label for="name">Nombre</label>
+        <input id="name" required maxlength="120" autocomplete="off">
+        <div id="system-row">
+          <label for="system">Sistema</label>
+          <select id="system">
+            <option value="vtm_v20">Vampiro V20</option>
+            <option value="wta_w20">Hombre Lobo W20</option>
+            <option value="coc_7e">La Llamada de Cthulhu 7e</option>
+            <option value="dnd_5e">D&amp;D 5e</option>
+            <option value="pathfinder_2e">Pathfinder 2e</option>
+            <option value="generic">Genérico</option>
+          </select>
+        </div>
+        <button type="submit">Crear campaña</button>
       </form>
-      <h2>Quién narra</h2>
+    </section>
+
+    <section class="panel" aria-labelledby="models-title">
+      <h2 id="models-title">Quién narra</h2>
       <form id="models-form">
         <label for="backend">Modelos</label>
         <select id="backend" disabled></select>
@@ -41,22 +52,92 @@
         </div>
         <p id="models-status" class="hint" aria-live="polite"></p>
       </form>
-      <h2>Mundo</h2>
-      <button type="button" id="world-btn" disabled>Ver estado del mundo</button>
-      <pre id="world" class="world" aria-live="polite"></pre>
+      <details>
+        <summary>Clave de acceso</summary>
+        <label for="api-key">Solo hace falta si el servidor tiene claves</label>
+        <input id="api-key" type="password" autocomplete="off">
+      </details>
     </section>
+  </main>
 
+  <main id="table" class="table" hidden>
     <section class="panel chat" aria-labelledby="chat-title">
       <h2 id="chat-title" class="visually-hidden">Partida</h2>
       <ol id="log" class="log" aria-live="polite" aria-relevant="additions"></ol>
+      <button type="button" id="open-adventure" hidden>Comenzar la aventura</button>
+      <form id="dice-form" class="dice">
+        <label for="dice-count">Tirada</label>
+        <input id="dice-count" type="number" min="1" max="20" value="1" inputmode="numeric">
+        <select id="dice-sides" aria-label="Tipo de dado">
+          <option value="4">D4</option><option value="6">D6</option><option value="8">D8</option>
+          <option value="10" selected>D10</option><option value="12">D12</option>
+          <option value="20">D20</option><option value="100">D100</option>
+        </select>
+        <button type="submit" id="roll">Tirar</button>
+        <span id="dice-hint" class="hint" aria-live="polite"></span>
+      </form>
       <form id="turn-form" class="turn">
         <label for="action" class="visually-hidden">Tu acción</label>
-        <textarea id="action" rows="2" maxlength="12000" placeholder="¿Qué hace tu personaje?" disabled></textarea>
-        <button type="submit" id="send" disabled>Enviar</button>
+        <textarea id="action" rows="3" maxlength="12000" placeholder="¿Qué hace tu personaje?"></textarea>
+        <button type="submit" id="send">Enviar</button>
       </form>
-      <p id="error" class="error" role="alert"></p>
     </section>
+
+    <aside class="panel side">
+      <div class="tabs" role="tablist" aria-label="Paneles de la partida">
+        <button type="button" role="tab" id="tab-sheet" aria-controls="pane-sheet" aria-selected="true">Ficha</button>
+        <button type="button" role="tab" id="tab-world" aria-controls="pane-world" aria-selected="false" tabindex="-1">Mundo</button>
+        <button type="button" role="tab" id="tab-manuals" aria-controls="pane-manuals" aria-selected="false" tabindex="-1">Manuales</button>
+        <button type="button" role="tab" id="tab-ideas" aria-controls="pane-ideas" aria-selected="false" tabindex="-1">Ideas</button>
+      </div>
+
+      <div role="tabpanel" id="pane-sheet" aria-labelledby="tab-sheet">
+        <div id="sheet"></div>
+        <label for="sheet-file">Cargar planilla en PDF</label>
+        <input id="sheet-file" type="file" accept="application/pdf">
+        <details>
+          <summary>Editar a mano</summary>
+          <form id="sheet-form">
+            <label for="sheet-json">Ficha en JSON</label>
+            <textarea id="sheet-json" rows="14" spellcheck="false"></textarea>
+            <button type="submit">Guardar ficha</button>
+          </form>
+        </details>
+      </div>
+
+      <div role="tabpanel" id="pane-world" aria-labelledby="tab-world" hidden>
+        <pre id="world" class="world"></pre>
+        <h3>Frentes</h3>
+        <ul id="fronts" class="fronts"></ul>
+        <h3>Entre sesiones</h3>
+        <p class="hint">Pasan unos días: los frentes se mueven y los NPCs actúan.</p>
+        <button type="button" id="advance-world" class="secondary">Avanzar el mundo</button>
+        <button type="button" id="export" class="secondary">Exportar la sesión</button>
+        <p id="vault-path" class="hint"></p>
+      </div>
+
+      <div role="tabpanel" id="pane-manuals" aria-labelledby="tab-manuals" hidden>
+        <ul id="manuals" class="plain"></ul>
+        <label for="manual-file">Sumar manual o suplemento en PDF</label>
+        <input id="manual-file" type="file" accept="application/pdf">
+        <button type="button" id="build-vault" class="secondary">Extraer NPCs, lugares y frentes</button>
+        <button type="button" id="clear-manuals" class="quiet">Quitar los manuales</button>
+      </div>
+
+      <div role="tabpanel" id="pane-ideas" aria-labelledby="tab-ideas" hidden>
+        <ul id="ideas" class="plain"></ul>
+        <form id="idea-form">
+          <label for="idea-title">Idea nueva</label>
+          <input id="idea-title" required maxlength="120" autocomplete="off">
+          <label for="idea-content">Detalle</label>
+          <textarea id="idea-content" rows="3" maxlength="4000"></textarea>
+          <button type="submit" class="secondary">Guardar idea</button>
+        </form>
+      </div>
+      <p id="job" class="job" aria-live="polite" hidden></p>
+    </aside>
   </main>
+  <p id="error" class="error" role="alert"></p>
   <script src="/static/app.js" defer></script>
 </body>
 </html>

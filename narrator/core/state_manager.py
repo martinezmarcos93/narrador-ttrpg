@@ -902,11 +902,16 @@ class StateManager:
         self.save()
 
     def get_last_session_summary(self) -> str:
-        hist = self.data.get("historial", [])
-        if not hist:
+        """Lo último que pasó: la sesión anterior y lo ocurrido entre sesiones."""
+        history = self.data.get("historial", [])
+        if not history:
             return ""
-        last = hist[-1]
-        return f"Sesión {last['sesion']}: {last['resumen']}"
+        last = history[-1].get("sesion")
+        lines = []
+        for entry in (h for h in history if h.get("sesion") == last):
+            lines.append(entry["resumen"])
+            lines += [f"- {c}" for c in entry.get("consecuencias_plantadas") or [] if c]
+        return f"Sesión {last}: " + "\n".join(lines)
 
     def get_session_number(self) -> int:
         return self.data["meta"].get("sesion_actual", 0)

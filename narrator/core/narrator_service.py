@@ -346,6 +346,14 @@ class NarratorService:
         memory.from_dict(app_state.get("memoria_episodica") or {})
         return memory
 
+    def vault_rebuilt(self) -> None:
+        """El vault cambió por fuera de un turno: relee notas y frentes."""
+        self.invalidate_retrieval_cache()
+        self.orchestrator.sync_fronts()
+
+    def memory_summary(self, app_state: dict) -> str:
+        return self._memory(app_state).get_summary_text()
+
     def consolidate_memory(self, app_state: dict, llm) -> bool:
         """Tareas lentas de fin de turno: resumir lo viejo e indexar notas nuevas."""
         try:
@@ -386,6 +394,8 @@ class NarratorService:
                 system_slug=system_slug, session_number=self.state_manager.get_session_number(),
                 on_progress=on_progress,
             )
+            # El informe completo queda en el vault del Máster; esto lo lee quien juega.
+            result["narrativa"], _ = secrets.redact_leaks(result["narrativa"], self.state_manager)
         if self.live_vault_updates:
             self.orchestrator.sync_fronts()
         return result

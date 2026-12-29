@@ -15,13 +15,24 @@ El siguiente texto proviene del PDF de la planilla de un personaje.
 Convertilo a UN único objeto JSON en español con claves en snake_case
 (ej.: nombre, clan, clase, atributos, habilidades, disciplinas, equipo, trasfondo).
 - Usá números para los valores numéricos.
-- Agrupá atributos y habilidades en objetos anidados.
+{keys_hint}
 - NO inventes datos que no estén en la planilla.
 - Respondé SOLO con el bloque JSON, sin texto adicional.
 
 === PLANILLA ===
 {sheet_text}
 """
+
+
+def _keys_hint(schema: "dict | None") -> str:
+    sections = list((schema or {}).get("base_sections") or [])
+    for extra in ((schema or {}).get("conditional_sections") or {}).values():
+        sections += extra
+    keys = dict.fromkeys(f["key"] for s in sections for f in s.get("fields") or [] if f.get("key"))
+    if not keys:
+        return "- Agrupá atributos y habilidades en objetos anidados."
+    return ("- Usá estas claves, sin anidar, para los datos que figuren: " + ", ".join(keys)
+            + ". Lo que no encaje va con una clave propia.")
 
 
 def extract_json_block(raw: str) -> "dict | None":
@@ -77,8 +88,12 @@ def map_form_fields(fields: dict, field_map: dict) -> dict:
     return result
 
 
-def parse_character_sheet(sheet_text: str, llm, system_name: str = "") -> "dict | None":
+def parse_character_sheet(sheet_text: str, llm, system_name: str = "",
+                          schema: "dict | None" = None) -> "dict | None":
     """Estructura el texto de una planilla como dict de personaje.
+
+    Con ``schema`` pide las claves de la ficha del sistema, que son las que
+    entienden el panel y el árbitro de reglas.
 
     Devuelve None si el LLM falla o la respuesta no contiene JSON válido.
     """
@@ -86,9 +101,10 @@ def parse_character_sheet(sheet_text: str, llm, system_name: str = "") -> "dict 
     from narrator.core.injection_guard import sanitize_document_text
 
     clean = sanitize_document_text(sheet_text[:12000]).text
-    prompt = _PROMPT_TEMPLATE.format(system_hint=hint, sheet_text=clean)
+    prompt = _PROMPT_TEMPLATE.format(
+        system_hint=hint, sheet_text=clean, keys_hint=_keys_hint(schema))
     try:
-        raw = llm.chat([{"role": "user", "content": prompt}])
+        raw = llm.chat([{"role": "user", "content": prompt}], max_tokens=2000)
     except Exception as e:
         logger.error(f"Error llamando al LLM para parsear planilla: {e}", exc_info=True)
         return None

@@ -12,14 +12,20 @@ import queue
 import threading
 import time
 from collections import defaultdict, deque
+from contextlib import contextmanager
+from pathlib import PurePath
 from uuid import uuid4
 
 from flask import Flask, Response, jsonify, request, stream_with_context
 from werkzeug.exceptions import HTTPException
 
+from narrator import PROJECT_ROOT
+from narrator.core.campaign_library import CampaignLibrary
 from narrator.core.narrator_service import NarratorService
 from narrator.web.schemas import (
+    CampaignRequest,
     CreateSessionRequest,
+    IdeaRequest,
     ModelsRequest,
     RollRequest,
     SchemaError,
@@ -28,6 +34,25 @@ from narrator.web.schemas import (
 )
 from narrator.web.service import WebApplicationService
 from narrator.web.session_store import ADMIN
+
+# Rutas que reciben un PDF: tienen su propio límite de tamaño.
+UPLOADS = frozenset({"upload_manual", "upload_sheet"})
+
+
+@contextmanager
+def _invalid_as_400():
+    """Los ValueError del servicio describen un pedido inválido, no una falla."""
+    try:
+        yield
+    except ValueError as exc:
+        raise SchemaError(str(exc)) from exc
+
+
+def _uploaded() -> tuple[str, bytes]:
+    file = request.files.get("file")
+    if file is None or not file.filename:
+        raise SchemaError("a PDF file is required")
+    return PurePath(file.filename.replace("\\", "/")).name[:120], file.read()
 
 
 class RateLimiter:
@@ -64,18 +89,20 @@ def create_app(
     )
     if web_service is None:
         store = None
-        db_path = os.getenv("NARRATOR_WEB_DB", "").strip()
+        # Sin base las partidas en curso se perderían al cerrar el programa.
+        db_path = os.getenv("NARRATOR_WEB_DB", "").strip() or (
+            "" if narrator_service else str(PROJECT_ROOT / "data" / "web" / "narrador_web.db"))
         if db_path:
             from narrator.web.store import WebStore
 
             store = WebStore(db_path)
         web_service = WebApplicationService(
-            narrator_service or NarratorService(
-                config_path=os.getenv("NARRATOR_CONFIG_PATH", "./config/config.yaml")
-            ),
-            store,
+            narrator_service, store,
+            library=None if narrator_service else CampaignLibrary(
+                os.getenv("NARRATOR_CONFIG_PATH", str(PROJECT_ROOT / "config" / "config.yaml"))),
         )
     service = web_service
+    max_upload = int(os.getenv("NARRATOR_MAX_UPLOAD_BYTES", str(200 * 1024 * 1024)))
     limiter = RateLimiter(int(os.getenv("NARRATOR_RATE_LIMIT", "120")))
     # Detrás de un reverse proxy (Caddy/nginx) la IP real viene en X-Forwarded-For.
     trusted_proxies = int(os.getenv("NARRATOR_TRUSTED_PROXIES", "0") or 0)
@@ -99,6 +126,8 @@ def create_app(
     def assign_request_id() -> None:
         request.request_id = request.headers.get("X-Request-ID") or uuid4().hex
         limit = app.config["MAX_CONTENT_LENGTH"]
+        if request.endpoint in UPLOADS:
+            limit = request.max_content_length = max_upload
         if request.content_length is not None and request.content_length > limit:
             return jsonify(error_payload(
                 "payload_too_large", "request body exceeds configured limit",
@@ -184,6 +213,82 @@ def create_app(
         service.delete_session(session_id, request.owner)
         return "", 204
 
+    @app.get("/api/v1/campaigns")
+    def list_campaigns():
+        return jsonify(service.campaigns(request.owner))
+
+    @app.post("/api/v1/campaigns")
+    def create_campaign():
+        payload = CampaignRequest.from_dict(request.get_json(silent=True))
+        with _invalid_as_400():
+            campaign = service.create_campaign(
+                payload.name, payload.system, payload.template, request.owner)
+        return jsonify(campaign), 201
+
+    @app.get("/api/v1/sessions/<session_id>")
+    def session_view(session_id: str):
+        return jsonify(service.session_view(session_id, request.owner))
+
+    @app.put("/api/v1/sessions/<session_id>/character")
+    def save_character(session_id: str):
+        character = request.get_json(silent=True)
+        if not isinstance(character, dict):
+            raise SchemaError("character must be a JSON object")
+        return jsonify(service.save_character(session_id, character, request.owner))
+
+    @app.post("/api/v1/sessions/<session_id>/sheet")
+    def upload_sheet(session_id: str):
+        _, data = _uploaded()
+        with _invalid_as_400():
+            return jsonify({"job_id": service.load_sheet(session_id, data, request.owner)}), 202
+
+    @app.post("/api/v1/sessions/<session_id>/manuals")
+    def upload_manual(session_id: str):
+        name, data = _uploaded()
+        with _invalid_as_400():
+            return jsonify(service.add_manual(session_id, name, data, request.owner)), 201
+
+    @app.delete("/api/v1/sessions/<session_id>/manuals")
+    def clear_manuals(session_id: str):
+        service.clear_manuals(session_id, request.owner)
+        return "", 204
+
+    @app.post("/api/v1/sessions/<session_id>/vault")
+    def build_vault(session_id: str):
+        with _invalid_as_400():
+            return jsonify({"job_id": service.build_vault(session_id, request.owner)}), 202
+
+    @app.post("/api/v1/sessions/<session_id>/world/advance")
+    def advance_world(session_id: str):
+        return jsonify({"job_id": service.advance_world(session_id, request.owner)}), 202
+
+    @app.get("/api/v1/jobs/<job_id>")
+    def job(job_id: str):
+        return jsonify(service.job(job_id, request.owner))
+
+    @app.get("/api/v1/sessions/<session_id>/ideas")
+    def list_ideas(session_id: str):
+        return jsonify({"ideas": service.ideas(session_id, request.owner)})
+
+    @app.post("/api/v1/sessions/<session_id>/ideas")
+    def add_idea(session_id: str):
+        payload = IdeaRequest.from_dict(request.get_json(silent=True))
+        return jsonify({"ideas": service.add_idea(
+            session_id, payload.title, payload.content, request.owner)}), 201
+
+    @app.post("/api/v1/sessions/<session_id>/ideas/<idea_id>/promote")
+    def promote_idea(session_id: str, idea_id: str):
+        kind = (request.get_json(silent=True) or {}).get("kind")
+        if kind not in {"npc", "locacion"}:
+            raise SchemaError("kind must be 'npc' or 'locacion'")
+        return jsonify({"ideas": service.promote_idea(session_id, idea_id, kind, request.owner)})
+
+    @app.get("/api/v1/sessions/<session_id>/export")
+    def export(session_id: str):
+        filename, text = service.export(session_id, request.owner)
+        return Response(text, mimetype="text/markdown",
+                        headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
     @app.get("/api/v1/sessions/<session_id>/world")
     def world_status(session_id: str):
         return jsonify({
@@ -203,6 +308,8 @@ def create_app(
     @app.post("/api/v1/rolls/resolve")
     def resolve_roll():
         payload = RollRequest.from_dict(request.get_json(silent=True))
+        if payload.count:
+            return jsonify({"session_id": payload.session_id, **service.roll(payload, request.owner)})
         result = service.resolve_roll(payload, request.owner)
         return jsonify({"session_id": payload.session_id, "result": result})
 

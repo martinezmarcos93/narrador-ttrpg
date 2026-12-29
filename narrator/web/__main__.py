@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import argparse
 import os
+import threading
+import webbrowser
 
 from narrator.logger import logger
 
 
-def main() -> None:
+def main(open_browser: bool = False) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default=os.getenv("NARRATOR_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("NARRATOR_PORT", "8765")))
@@ -21,6 +23,11 @@ def main() -> None:
     from narrator.web.app import create_app
 
     app = create_app()
+    if open_browser:
+        host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+        opener = threading.Timer(1, webbrowser.open, (f"http://{host}:{args.port}/",))
+        opener.daemon = True
+        opener.start()
     try:
         from waitress import serve
     except ImportError:
