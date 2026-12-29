@@ -14,6 +14,7 @@ from typing import Callable
 
 from narrator.core import json_repair
 from narrator.core.embedder import Embedder
+from narrator.core.frontmatter_yaml import yaml_str
 from narrator.core.llm_client import LLMClient
 from narrator.core.npc_psyche import validate_psyche
 from narrator.core.prompt_builder import PromptBuilder
@@ -40,11 +41,11 @@ def _npc_frontmatter(data: dict, system_slug: str) -> str:
     lines = [
         "---",
         "tipo: npc",
-        f'nombre: "{nombre}"',
+        f'nombre: {yaml_str(nombre)}',
     ]
     for key in ["clan", "raza", "ancestro", "ocupacion"]:
         if data.get(key):
-            lines.append(f'{key}: "{data[key]}"')
+            lines.append(f'{key}: {yaml_str(data[key])}')
     for key in ["generacion", "nivel", "nivel_poder"]:
         if data.get(key) is not None:
             lines.append(f"{key}: {data[key]}")
@@ -52,7 +53,7 @@ def _npc_frontmatter(data: dict, system_slug: str) -> str:
         if data.get(key):
             lines.append(f'{key}: "[[{data[key]}]]"')
     if data.get("rol"):
-        lines.append(f'rol: "{data["rol"]}"')
+        lines.append(f'rol: {yaml_str(data["rol"])}')
     if data.get("amenaza"):
         lines.append(f'amenaza: {data["amenaza"]}')
     # Metadata de token (Fase 8): color/icono por nivel de amenaza, estado
@@ -66,7 +67,7 @@ def _npc_frontmatter(data: dict, system_slug: str) -> str:
     # Psicología (C1): arquetipo dominante + rasgos dimensionales validados
     arquetipo, rasgos = validate_psyche(data.get("arquetipo"), data.get("rasgos"))
     if arquetipo:
-        lines.append(f'arquetipo: "{arquetipo}"')
+        lines.append(f'arquetipo: {yaml_str(arquetipo)}')
     if rasgos:
         lines.append("rasgos:")
         lines += [f"  {k}: {v}" for k, v in rasgos.items()]
@@ -80,7 +81,7 @@ def _location_frontmatter(data: dict) -> str:
     lines = [
         "---",
         "tipo: locacion",
-        f'nombre: "{nombre}"',
+        f'nombre: {yaml_str(nombre)}',
     ]
     if data.get("distrito"):
         lines.append(f'distrito: "[[{data["distrito"]}]]"')
@@ -101,7 +102,7 @@ def _faction_frontmatter(data: dict) -> str:
     lines = [
         "---",
         "tipo: cofradia",
-        f'nombre: "{nombre}"',
+        f'nombre: {yaml_str(nombre)}',
     ]
     if data.get("lider"):
         lines.append(f'lider: "[[{data["lider"]}]]"')
@@ -110,14 +111,14 @@ def _faction_frontmatter(data: dict) -> str:
     # Fase 14 — modelo de organización más rico: metas/métodos/recursos/
     # influencia/relaciones, no solo lider+territorio.
     if data.get("agenda"):
-        lines.append(f'metas: "{data["agenda"]}"')
+        lines.append(f'metas: {yaml_str(data["agenda"])}')
     if data.get("metodos"):
-        lines.append(f'metodos: "{data["metodos"]}"')
+        lines.append(f'metodos: {yaml_str(data["metodos"])}')
     recursos = data.get("recursos") or []
     if recursos:
         lines.append(f"recursos: {json.dumps(recursos, ensure_ascii=False)}")
     if data.get("influencia"):
-        lines.append(f'influencia: "{data["influencia"]}"')
+        lines.append(f'influencia: {yaml_str(data["influencia"])}')
     relaciones = data.get("relaciones") or []
     if relaciones:
         lines.append(f"relaciones: {json.dumps(relaciones, ensure_ascii=False)}")
@@ -137,8 +138,8 @@ def _front_frontmatter(data: dict) -> str:
     lines = [
         "---",
         "tipo: frente",
-        f'nombre: "{nombre}"',
-        f'escasez: "{data.get("escasez", "seguridad")}"',
+        f'nombre: {yaml_str(nombre)}',
+        f'escasez: {yaml_str(data.get("escasez", "seguridad"))}',
         'estado: "latente"',
     ]
     # Reactividad (C3): tipos de acción del jugador que aceleran el reloj

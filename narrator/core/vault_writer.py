@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from narrator.core.frontmatter_yaml import yaml_str
 from narrator.logger import logger
 
 
@@ -44,9 +45,9 @@ class VaultWriter:
                 f"---\n"
                 f"tipo: sesion\n"
                 f"sesion: {session_number}\n"
-                f'fecha: "{date_str}"\n'
-                f'sistema: "{system_name}"\n'
-                f'campana: "{campaign_name}"\n'
+                f'fecha: {yaml_str(date_str)}\n'
+                f'sistema: {yaml_str(system_name)}\n'
+                f'campana: {yaml_str(campaign_name)}\n'
                 f'tags: ["sesion"]\n'
                 f"---\n\n"
                 f"# Sesión {session_number} — {date_str}\n\n"
@@ -83,13 +84,13 @@ class VaultWriter:
         if path.exists():
             return None
 
-        lines = ["---", "tipo: npc", f'nombre: "{nombre}"']
+        lines = ["---", "tipo: npc", f'nombre: {yaml_str(nombre)}']
         if data.get("rol"):
-            lines.append(f'rol: "{data["rol"]}"')
+            lines.append(f'rol: {yaml_str(data["rol"])}')
         if data.get("amenaza"):
-            lines.append(f"amenaza: {data['amenaza']}")
+            lines.append(f"amenaza: {yaml_str(data['amenaza'])}")
         if data.get("faccion"):
-            lines.append(f'faccion: "[[{data["faccion"]}]]"')
+            lines.append(f'faccion: {yaml_str("[[" + str(data["faccion"]) + "]]")}')
         lines += ['estado: "vivo"', "condiciones: []", 'tags: ["npc", "auto-guardado"]', "---", ""]
         body = f"# {nombre}\n\n*Generado automáticamente por el narrador durante la sesión.*\n"
         path.write_text("\n".join(lines) + body, encoding="utf-8")
@@ -123,9 +124,9 @@ class VaultWriter:
         if path.exists():
             return None
 
-        lines = ["---", "tipo: locacion", f'nombre: "{nombre}"']
+        lines = ["---", "tipo: locacion", f'nombre: {yaml_str(nombre)}']
         if data.get("distrito"):
-            lines.append(f'distrito: "[[{data["distrito"]}]]"')
+            lines.append(f'distrito: {yaml_str("[[" + str(data["distrito"]) + "]]")}')
         lines += ['tags: ["locacion", "auto-guardado"]', "---", ""]
         body = f"# {nombre}\n\n*Generado automáticamente por el narrador durante la sesión.*\n"
         path.write_text("\n".join(lines) + body, encoding="utf-8")
@@ -152,13 +153,13 @@ class VaultWriter:
             path = eventos_dir / f"Evento_{base}_{n}.md"
 
         tipo_evento = data.get("tipo_evento", "actual")  # historico|actual|programado
-        lines = ["---", "tipo: evento", f'titulo: "{titulo}"', f'tipo_evento: "{tipo_evento}"']
+        lines = ["---", "tipo: evento", f'titulo: {yaml_str(titulo)}', f'tipo_evento: {yaml_str(tipo_evento)}']
         if data.get("fecha"):
-            lines.append(f'fecha: "{data["fecha"]}"')
+            lines.append(f'fecha: {yaml_str(data["fecha"])}')
         if data.get("causa"):
-            lines.append(f'causa: "{data["causa"]}"')
+            lines.append(f'causa: {yaml_str(data["causa"])}')
         if data.get("efecto"):
-            lines.append(f'efecto: "{data["efecto"]}"')
+            lines.append(f'efecto: {yaml_str(data["efecto"])}')
         participantes = data.get("participantes") or []
         if participantes:
             lines.append(f"participantes: {json.dumps(participantes, ensure_ascii=False)}")

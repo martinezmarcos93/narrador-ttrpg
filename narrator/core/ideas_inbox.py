@@ -11,6 +11,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from narrator.core.frontmatter_yaml import yaml_str
 from narrator.logger import logger
 
 try:
@@ -64,10 +65,10 @@ class IdeasInbox:
         text = (
             "---\n"
             "tipo: idea\n"
-            f'titulo: "{titulo}"\n'
+            f'titulo: {yaml_str(titulo)}\n'
             f"estado: {_ESTADO_INICIAL}\n"
             f"prioridad: {prioridad}\n"
-            f'creada: "{fecha}"\n'
+            f'creada: {yaml_str(fecha)}\n'
             'tags: ["idea"]\n'
             "---\n\n"
             f"# {titulo}\n\n"
@@ -130,7 +131,7 @@ class IdeasInbox:
         text = (
             "---\n"
             f"tipo: {tipo}\n"
-            f'nombre: "{titulo}"\n'
+            f'nombre: {yaml_str(titulo)}\n'
             "---\n\n"
             f"{body.strip()}\n"
         )
