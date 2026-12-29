@@ -11,9 +11,10 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING
 
-from narrator.core.context_contract import ContextFragment
+from narrator.core.context_contract import HOUSE_RULE_TYPES, ContextFragment
 from narrator.core.manual_index import ManualIndex
 from narrator.core.system_pack import SystemPack
+from narrator.core.visibility import is_llm_visible
 
 if TYPE_CHECKING:
     from narrator.core.retriever import VaultRetriever
@@ -86,6 +87,9 @@ class KnowledgeRouter:
                 continue
             result.append(KnowledgeRoute(source, True, budgets.get(source, 2)))
 
+        # La campaña en curso no depende del sistema: se consulta siempre.
+        if "campaign" not in preferred:
+            result.append(KnowledgeRoute("campaign", True, budgets["campaign"]))
         if pack.knowledge.universal_fallback and "universal" not in preferred:
             result.append(KnowledgeRoute("universal", True, budgets["universal"]))
         return tuple(result)
@@ -117,6 +121,7 @@ class KnowledgeRouter:
             elif route.source == "system":
                 fragments.extend(self._system_fragments(query, pack, route.budget))
             elif route.source == "campaign":
+                fragments.extend(self._house_rules())
                 fragments.extend(self._campaign_fragments(query, route.budget))
             elif route.source == "state":
                 fragments.extend(self._state_fragments(query, route.budget))
@@ -252,18 +257,26 @@ class KnowledgeRouter:
             if result["fragment"].layer == "universal"
         ]
 
+    def _house_rules(self, limit: int = 5) -> list[ContextFragment]:
+        """Reglas de la casa: rigen siempre, no solo si la consulta las nombra."""
+        get_by_type = getattr(self.retriever, "get_by_type", None)
+        if get_by_type is None:
+            return []
+        notes = [n for kind in sorted(HOUSE_RULE_TYPES) for n in get_by_type(kind)]
+        return [
+            ContextFragment(
+                text=note["body"], source="vault", layer="campaign",
+                title=str(note["meta"].get("nombre", "Regla de la casa")),
+                score=1.0, metadata=note["meta"],
+            )
+            for note in notes if is_llm_visible(note["meta"])
+        ][:limit]
+
     def _campaign_fragments(self, query: str, limit: int) -> list[ContextFragment]:
         fragments = self.retriever.get_vault_fragments_by_layer(query, "campaign", limit * 2)
         visible = []
         for fragment in fragments:
-            metadata = fragment.metadata or {}
-            llm_visible = metadata.get("llm_visible")
-            visibility = str(
-                metadata.get("visibility", metadata.get("visibilidad", ""))
-            ).strip().lower()
-            if llm_visible is False:
-                continue
-            if visibility in {"secret", "private", "dm", "hidden", "oculto", "secreto", "privado"}:
+            if not is_llm_visible(fragment.metadata):
                 continue
             visible.append(fragment)
             if len(visible) >= limit:

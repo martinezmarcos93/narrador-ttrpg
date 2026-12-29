@@ -9,6 +9,10 @@ matchea contra una lista de nombres YA CONOCIDOS del vault (NPCs, Locaciones)
 es compuesto (mismo criterio que ya usa VaultWriter para notas reactivas).
 """
 
+import re
+
+from narrator.core.entity_registry import fold_name
+
 
 def detect_mentions(text: str, known_names: "list[str]") -> "list[str]":
     """Devuelve los nombres de `known_names` mencionados en `text`
@@ -16,14 +20,19 @@ def detect_mentions(text: str, known_names: "list[str]") -> "list[str]":
     Preserva el orden de `known_names`, sin duplicados."""
     if not text or not known_names:
         return []
-    text_lower = text.lower()
+    folded = fold_name(text)
+
+    def appears(name: str) -> bool:
+        # Palabra completa: "Ana" no está mencionada en "mañana".
+        return bool(re.search(r"(?<![a-z0-9ñ])" + re.escape(name) + r"(?![a-z0-9ñ])", folded))
+
     mentioned = []
     for name in known_names:
-        name_lower = str(name).lower().strip()
+        name_lower = fold_name(name)
         if not name_lower:
             continue
         parts = name_lower.split()
-        matched = name_lower in text_lower or (len(parts) > 1 and parts[-1] in text_lower)
+        matched = appears(name_lower) or (len(parts) > 1 and appears(parts[-1]))
         if matched and name not in mentioned:
             mentioned.append(name)
     return mentioned

@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Optional
 
 from narrator.core import lorebook
+from narrator.core.entity_registry import fold_name
 from narrator.core.npc_psyche import format_psyche_line
+from narrator.core.visibility import is_llm_visible
 from narrator.logger import logger
 
 try:
@@ -21,6 +23,7 @@ except ImportError:
 from narrator.cerebro.recuperador import RecuperadorCerebro
 from narrator.core.context_contract import ContextFragment, render_context
 from narrator.core.embedder import Embedder
+from narrator.core.manual_index import tokenize
 
 
 def _parse_file(path: Path) -> tuple[dict, str]:
@@ -202,7 +205,7 @@ class VaultRetriever:
     def get_by_type(self, tipo: str, max_files: int = 10) -> list[dict]:
         """Devuelve todos los archivos del vault con el tipo dado (npc, locacion, frente…)"""
         results = []
-        for path in self._all_md_files():
+        for path in sorted(self._all_md_files()):
             meta, body = _parse_file(path)
             if meta.get("tipo") == tipo:
                 results.append({"meta": meta, "body": body, "path": str(path)})
@@ -233,7 +236,7 @@ class VaultRetriever:
             if score > 0.0:
                 scored.append((score, path_str))
 
-        scored.sort(reverse=True)
+        scored.sort(key=lambda item: (-item[0], item[1]))
         results = []
         for _, path_str in scored[:max_results]:
             p = Path(path_str)
@@ -249,19 +252,38 @@ class VaultRetriever:
         Búsqueda combinada: semántica si está disponible, keyword como fallback.
         """
         semantic = self.search_semantic(query, max_results=max_results)
-        if semantic:
-            return semantic
+        by_name, by_text = self._search_keyword(query)
+        # El nombre exacto manda; después lo semántico; al final, texto suelto.
+        # Así una nota creada en la partida (todavía sin embedding) se encuentra.
+        results, seen = [], set()
+        for item in (*by_name, *semantic, *by_text):
+            if item["path"] not in seen:
+                seen.add(item["path"])
+                results.append(item)
+        return results[:max_results]
 
-        query_lower = query.lower()
-        scored = []
-        for path in self._all_md_files():
+    def _search_keyword(self, query: str) -> tuple[list[dict], list[dict]]:
+        """(coincidencias por nombre, coincidencias por texto), por palabras y sin tildes."""
+        terms = set(tokenize(query))
+        if not terms:
+            return [], []
+        by_name, by_text = [], []
+        for path in sorted(self._all_md_files()):
             meta, body = _parse_file(path)
-            full_text = str(meta) + " " + body
-            score = full_text.lower().count(query_lower)
-            if score > 0:
-                scored.append((score, {"meta": meta, "body": body, "path": str(path)}))
-        scored.sort(reverse=True)
-        return [item for _, item in scored[:max_results]]
+            item = {"meta": meta, "body": body, "path": str(path)}
+            name_terms = set(tokenize(str(meta.get("nombre", path.stem))))
+            words = tokenize(f"{meta} {body}")
+            hits = sum(1 for term in terms if term in words)
+            if not hits:
+                continue
+            # Clave numérica aparte: comparar los dicts en un empate rompía el turno.
+            if name_terms and name_terms <= terms:
+                by_name.append((len(name_terms), hits, item))
+            else:
+                by_text.append((hits + len(name_terms & terms), sum(w in terms for w in words), item))
+        for bucket in (by_name, by_text):
+            bucket.sort(key=lambda x: (-x[0], -x[1]))
+        return [x[2] for x in by_name], [x[2] for x in by_text]
 
     # ── Contexto compacto ─────────────────────────────────────
     def get_relevant_context(
@@ -332,9 +354,12 @@ class VaultRetriever:
         return updated
 
     # ── Resúmenes de estado ───────────────────────────────────
-    def get_active_npcs_summary(self, max_npcs: int = 6) -> str:
-        """Resumen compacto de NPCs del vault para el contexto del narrador."""
-        npcs = self.get_by_type("npc", max_files=max_npcs)
+    def get_active_npcs_summary(self, max_npcs: int = 6, present: "list[str] | None" = None) -> str:
+        """Resumen compacto de NPCs visibles; primero los que están en escena."""
+        in_scene = {fold_name(name) for name in present or []}
+        npcs = [n for n in self.get_by_type("npc", max_files=10_000) if is_llm_visible(n["meta"])]
+        npcs.sort(key=lambda n: fold_name(n["meta"].get("nombre")) not in in_scene)
+        npcs = npcs[:max_npcs]
         if not npcs:
             return ""
         lines = []
@@ -352,6 +377,8 @@ class VaultRetriever:
             # narrativas si cambiaron durante la partida (default: vivo, sin cond.)
             icono = m.get("icono", "")
             icono_str = f"{icono} " if icono else ""
+            if fold_name(name) in in_scene:
+                icono_str = f"(EN ESCENA) {icono_str}"
             estado = m.get("estado", "vivo")
             estado_str = f" [{estado.upper()}]" if estado and estado != "vivo" else ""
             condiciones = m.get("condiciones") or []
@@ -363,7 +390,7 @@ class VaultRetriever:
 
     def get_active_fronts_summary(self) -> str:
         """Resumen de frentes activos para el contexto del narrador."""
-        fronts = self.get_by_type("frente")
+        fronts = [f for f in self.get_by_type("frente") if is_llm_visible(f["meta"])]
         if not fronts:
             return ""
         lines = []

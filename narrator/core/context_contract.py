@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 VALID_LAYERS = {"universal", "system", "manual", "campaign", "state"}
@@ -73,6 +74,49 @@ class ContextFragment:
         return f"[{label}{title}{source}{cite_txt}]\n{self.safe_text()}"
 
 
+MAX_DOCUMENT_WORDS = 190  # un pasaje de manual (180) más su encabezado
+_MIN_USEFUL_WORDS = 30
+
+
+def _truncate_words(block: str, limit: int) -> str:
+    """Primeras ``limit`` palabras conservando los saltos de línea."""
+    end = 0
+    for count, match in enumerate(re.finditer(r"\S+", block), start=1):
+        if count > limit:
+            return block[:end].rstrip() + " […]"
+        end = match.end()
+    return block
+
+
+def _select_within_budget(ordered: list[ContextFragment], budget: int) -> list[tuple[ContextFragment, str]]:
+    """Reparte el presupuesto por turnos entre capas, de mayor a menor autoridad.
+
+    Antes se llenaba en orden y se cortaba: un fragmento largo de una capa alta
+    dejaba afuera a todas las demás (la campaña no llegaba nunca).
+    """
+    queues: dict[int, list[ContextFragment]] = {}
+    for fragment in ordered:
+        queues.setdefault(fragment.authority, []).append(fragment)
+    chosen: dict[int, str] = {}
+    while any(queues.values()):
+        for authority in sorted(queues, reverse=True):
+            if not queues[authority]:
+                continue
+            fragment = queues[authority].pop(0)
+            block = fragment.render()
+            if fragment.layer != "state":
+                block = _truncate_words(block, MAX_DOCUMENT_WORDS)
+            words = len(block.split())
+            if words > budget:
+                if budget <= _MIN_USEFUL_WORDS:
+                    continue
+                block = _truncate_words(block, budget)
+                words = budget
+            chosen[id(fragment)] = block
+            budget -= words
+    return [(f, chosen[id(f)]) for f in ordered if id(f) in chosen]
+
+
 def render_context(fragments: list[ContextFragment], max_words: int) -> str:
     ordered = sorted(fragments, key=lambda f: (f.authority, f.score), reverse=True)
     output, total = [], 0
@@ -81,14 +125,5 @@ def render_context(fragments: list[ContextFragment], max_words: int) -> str:
                   "vale la regla de la casa.")
         output.append(notice)
         total += len(notice.split())
-    for fragment in ordered:
-        block = fragment.render()
-        words = len(block.split())
-        if total + words > max_words:
-            remaining = max_words - total
-            if remaining > 30:
-                output.append(" ".join(block.split()[:remaining]))
-            break
-        output.append(block)
-        total += words
+    output.extend(block for _, block in _select_within_budget(ordered, max_words - total))
     return "\n---\n".join(output)
