@@ -130,7 +130,11 @@ def _write_note(path: Path, front: dict, body: str) -> None:
 
 def load_campaign(data: dict, state, vault_path: str | Path, *,
                   systems_path: str | Path = "data/systems") -> dict[str, Any]:
-    """Valida y carga el manifiesto. Lanza ValueError si es inválido."""
+    """Valida y carga el manifiesto sobre un estado en blanco.
+
+    Lanza ValueError si es inválido. Reemplaza el estado anterior: heredar
+    relojes, secretos o hechos de otra campaña la contaminaría.
+    """
     errors = validate_manifest(data, systems_path)
     if errors:
         raise ValueError("manifiesto inválido: " + "; ".join(errors))
@@ -138,8 +142,10 @@ def load_campaign(data: dict, state, vault_path: str | Path, *,
     from narrator.core.vault_writer import _safe_filename
 
     summary: dict[str, Any] = {}
+    previous = state.data
     state.begin_batch()
     try:
+        state.data = state._default()
         meta = data["meta"]
         state.data["meta"].update({
             "campana": meta["nombre"], "sistema": meta.get("sistema", "generic"),
@@ -191,6 +197,7 @@ def load_campaign(data: dict, state, vault_path: str | Path, *,
         state.end_batch()
     except Exception:
         logger.error("Fallo cargando la campaña; se descarta el batch", exc_info=True)
+        state.data = previous
         state.rollback_batch()
         raise
     personajes = data.get("personajes") or []

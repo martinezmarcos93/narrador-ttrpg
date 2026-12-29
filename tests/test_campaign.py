@@ -50,3 +50,26 @@ def test_invalid_manifest_does_not_touch_state(tmp_path):
         load_campaign(data, state, tmp_path / "vault", systems_path=ROOT / "data" / "systems")
     assert not (tmp_path / "estado.yaml").exists()
     assert not (tmp_path / "vault").exists()
+
+
+def test_cargar_otra_campania_no_hereda_la_anterior_y_un_fallo_la_restaura(tmp_path, monkeypatch):
+    import copy
+
+    import narrator.core.campaign as campaign
+
+    state = StateManager(str(tmp_path / "estado.yaml"))
+    systems = ROOT / "data" / "systems"
+    load_campaign(read_manifest(MANIFEST), state, tmp_path / "a", systems_path=systems)
+    before = copy.deepcopy(state.data)
+    otra = {"meta": {"nombre": "Otra", "sistema": "generic"}, "frentes": [{"nombre": "Marea"}]}
+
+    with monkeypatch.context() as m:
+        m.setattr(state, "add_front", lambda *a, **k: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            campaign.load_campaign(otra, state, tmp_path / "b", systems_path=systems)
+    assert state.data == before
+
+    load_campaign(otra, state, tmp_path / "b", systems_path=systems)
+    assert state.data["meta"]["campana"] == "Otra"
+    assert not state.data.get("secretos") and not state.data.get("consecuencias_pendientes")
+    assert "Marea" in str(state.data) and "Ceniza" not in str(state.data)
