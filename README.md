@@ -26,15 +26,21 @@ ollama pull nomic-embed-text
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev,semantic]"     # editable: los packs y el cerebro viven en el repo
-pytest -q                            # ~600 tests, sin red ni LLM
+pytest -q                            # ~670 tests, sin red ni LLM
 ```
 
 ### 3. Ejecutar
 
 ```bash
-python main.py                       # GUI de escritorio (Dear PyGui)
-python -m narrator.web               # GUI web + API en http://127.0.0.1:8765
+python main.py                       # levanta la web y la abre en el navegador
+python -m narrator.web               # lo mismo sin abrirlo: http://127.0.0.1:8765
 ```
+
+Desde la web: crear campañas (en blanco o desde una plantilla), retomar partidas, cargar la
+planilla y los manuales en PDF, tirar dados, ver frentes, avanzar el mundo entre sesiones,
+anotar ideas y exportar la sesión. Cada campaña vive en `campanas/<nombre>/` con su estado,
+su ficha, sus manuales y su vault; la partida anterior (`estado_campana.yaml` y `vault/`)
+sigue en su lugar y aparece en la lista.
 
 ### 4. Herramientas
 
@@ -98,20 +104,19 @@ PDF
 [Narrador][Mundo][NPCs][Motor de Teoría Rolera]
           │
           ▼
-     GUI (Dear PyGui)
+     Web (Flask)
 ```
 
 Cada agente recibe solo el fragmento del vault que necesita. Esto permite usar modelos de 7B con contexto limitado (~2000 palabras) sin perder coherencia.
 
 ### Motor de Teoría Rolera Universal — todos conectados
 
-Los 4 agentes de teoría se instancian en el Orquestador y contribuyen al system prompt en cada turno:
+Los 3 agentes de teoría se instancian en el Orquestador y contribuyen al system prompt en cada turno:
 
 | Agente | Archivo | Sección en prompt | Cuándo actúa |
 |--------|---------|-------------------|--------------|
 | MasterMoveEngine | `master_move_engine.py` | MOVIMIENTO DEL MÁSTER SUGERIDO | Cada turno |
 | PacingToneAgent | `pacing_tone_agent.py` | RITMO Y TONO | Cada turno |
-| WorldSimulationEngine | `world_simulation_engine.py` | ESTADO DEL MUNDO | Cada turno |
 | InvestigationEngine | `investigation_engine.py` | INVESTIGACIÓN | ≥4 turnos sin avance en misterio |
 
 El `PacingToneAgent` acumula eventos del jugador vía `record_event()` — el tipo de acción (combate, exploración, diálogo, etc.) se detecta automáticamente del texto y alimenta el análisis de ritmo.
@@ -121,15 +126,13 @@ El `InvestigationEngine` aplica la **Regla de los 3 indicios**: si el jugador ll
 Archivos de configuración (YAML):
 - `universal_master_moves.yaml` — Movimientos agnósticos del Máster
 - `universal_narrative_tools.yaml` — Herramientas narrativas y reglas de investigación
-- `universal_world_tools.yaml` — Frentes, Relojes y Consecuencias sociales
 
 Estado persistente (generados automáticamente, no commitear):
-- `world_state.json`
 - `investigation_state.json`
 
 ### Planilla de personaje schema-driven
 
-Cada sistema define en su YAML una `character_sheet_schema` con secciones base y secciones condicionales según el arquetipo elegido (clan en VtM, clase en D&D/PF2e, ocupación en CoC). La GUI renderiza la planilla correcta automáticamente:
+Cada sistema define en su YAML una `character_sheet_schema` con secciones base y secciones condicionales según el arquetipo elegido (clan en VtM, clase en D&D/PF2e, ocupación en CoC). La web muestra la planilla correcta automáticamente:
 
 - **Atributos VtM** → formato dots `●●●○○`
 - **Atributos D&D/PF2e** → formato stat block `16 (+3)`
@@ -147,17 +150,18 @@ narrador-ttrpg/
 ├── config/
 │   └── config.yaml            ← configuración global
 ├── narrator/                  ← paquete principal
-│   ├── app.py                 ← GUI (Dear PyGui)
+│   ├── web/                   ← interfaz web y API (Flask)
 │   ├── core/
 │   │   ├── llm_client.py      ← wrapper Ollama (streaming + sync)
 │   │   ├── retriever.py       ← búsqueda keyword + semántica en vault
 │   │   ├── embedder.py        ← embeddings via nomic-embed-text
 │   │   ├── state_manager.py   ← relojes, frentes, flags, historial de sesiones
 │   │   ├── prompt_builder.py  ← ensamblado de prompts desde system YAML + vault
+│   │   ├── campaign_library.py← una carpeta por campaña
+│   │   ├── fronts.py          ← relojes: manda el estado, Obsidian lo refleja
 │   │   ├── vault_writer.py    ← escritura en tiempo real al vault (Obsidian)
 │   │   └── theory_engine/     ← agentes de teoría rolera universal
 │   │       ├── master_move_engine.py
-│   │       ├── world_simulation_engine.py
 │   │       ├── pacing_tone_agent.py
 │   │       ├── investigation_engine.py
 │   │       └── *.yaml         ← configuración universal
@@ -188,9 +192,9 @@ narrador-ttrpg/
 |---------|---------------|---------------------------|--------|
 | Vampiro: La Mascarada V20 | `data/systems/vtm_v20.yaml` | 13 clanes; ficha V20 completa (habilidades, virtudes, salud, sangre por generación) | Completo |
 | Hombre Lobo: El Apocalipsis W20 | `data/systems/wta_w20.yaml` | raza/augurio/tribu, Renombre, Furia, Gnosis, formas | Completo |
-| Dungeons & Dragons 5e | `data/systems/dnd_5e.yaml` | 7 clases (Mago, Guerrero, Clérigo, Pícaro, Bárbaro, Paladín, Brujo) | Completo |
-| La Llamada de Cthulhu 7e | `data/systems/coc_7e.yaml` | Ocupaciones | Completo |
-| Pathfinder 2e | `data/systems/pathfinder_2e.yaml` | 5 clases | Completo |
+| Dungeons & Dragons 5e | `data/systems/dnd_5e.yaml` | 7 clases (Mago, Guerrero, Clérigo, Pícaro, Bárbaro, Paladín, Brujo) | Ficha básica |
+| La Llamada de Cthulhu 7e | `data/systems/coc_7e.yaml` | Ocupaciones | Ficha básica |
+| Pathfinder 2e | `data/systems/pathfinder_2e.yaml` | 5 clases | Ficha básica |
 | Genérico (cualquier TTRPG) | `data/systems/generic.yaml` | — | Completo |
 
 La detección de sistema y edición es automática al cargar el PDF (puntaje por palabras clave declaradas en cada pack; avisa si la edición no coincide). Para cambiarlo manualmente, editá `sistema_activo` en `config/config.yaml`.
@@ -216,7 +220,8 @@ vault/
 
 Podés abrir `vault/` como vault de Obsidian para navegar el mundo, editar NPCs manualmente, ver el graph de conexiones entre entidades, y usar Dataview para dashboards dinámicos.
 
-El narrador lee y escribe el vault en tiempo real. Los cambios que hacés en Obsidian se reflejan en la próxima sesión.
+El narrador lee y escribe el vault en tiempo real. Las notas que editás en Obsidian cuentan desde el turno
+siguiente. La excepción son las casillas de los relojes: muestran el estado de la partida, no lo cambian.
 
 ---
 
@@ -225,7 +230,7 @@ El narrador lee y escribe el vault en tiempo real. Los cambios que hacés en Obs
 `config/config.yaml` controla el sistema activo, modelo LLM y rutas:
 
 ```yaml
-sistema_activo: "vtm_v20"   # vtm_v20 | dnd_5e | coc_7e | pathfinder_2e | generic
+sistema_activo: "vtm_v20"   # vtm_v20 | wta_w20 | dnd_5e | coc_7e | pathfinder_2e | generic
 llm:
   model: "mistral:7b"       # modelo de Ollama a usar
 vault:
@@ -260,13 +265,14 @@ Ver [CONTRIBUTING.md](CONTRIBUTING.md) para el flujo de ramas, convenciones de c
 ## Problemas comunes
 
 **Narrar sin modelos locales:** elegí «OpenCode: cascada gratuita» en el selector de modelos
-(web o GUI). Necesita el proxy `litellm-opencode` activo y la variable `LITELLM_MASTER_KEY`.
+de la pantalla inicial. Necesita el proxy `litellm-opencode` activo y la variable `LITELLM_MASTER_KEY`.
 Ollama queda apagado y el texto de la partida sale de tu computadora hacia proveedores que
 pueden usarlo para entrenar.
 
 **Sin Ollama:** Asegurate de que Ollama esté corriendo (`ollama serve`)
 
-**GUI no abre:** Verificá Dear PyGui (`pip install dearpygui`)
+**El primer turno tarda un minuto o más (cascada):** los primeros modelos gratuitos están saturados y
+se esperan 20 s cada uno. Los turnos siguientes van directo al que respondió.
 
 **PDF no se carga:** Verificá PyMuPDF (`pip install PyMuPDF`)
 

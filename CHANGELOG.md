@@ -6,6 +6,21 @@ versionado [semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.7.0] - sin fusionar
+
+### Web completa (rama `claude/etapa-3-web`)
+- Campañas, partidas que se retoman, ficha, planilla y manuales en PDF, dados del servidor,
+  frentes, avance del mundo, ideas y exportación.
+- La sesión nueva recuerda la anterior y lo ocurrido entre sesiones.
+- El relato entre sesiones pasa por el mismo filtro de secretos que los turnos.
+- Las partidas se guardan en `data/web/narrador_web.db` sin configurar nada.
+- **Retirado:** la app de escritorio y la dependencia Dear PyGui. `python main.py` abre la web.
+
+### Unificación (rama `claude/etapa-2-unificar`)
+- Un solo reloj por frente: manda el estado y las casillas de Obsidian lo reflejan.
+- Una carpeta por campaña y por persona; la partida existente no se mueve.
+- **Retirado:** `WorldSimulationEngine`, un segundo mundo paralelo que contradecía al primero.
+
 ### Modelos locales o cascada de OpenCode (rama `claude/etapa-1b-modelos-opencode`)
 - Se pueden apagar los modelos locales y narrar con la cascada gratuita de OpenCode,
   desde la web, la GUI o `config.yaml`. Ver `docs/adr/ADR-2026-12-29-modelos-locales-o-cascada.md`.

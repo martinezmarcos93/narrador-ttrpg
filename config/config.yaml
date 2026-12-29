@@ -3,7 +3,7 @@
 # ============================================================
 
 # Sistema activo. Debe coincidir con un archivo en data/systems/
-# Opciones: vtm_v20 | dnd_5e | coc_7e | pathfinder_2e | generic
+# Opciones: vtm_v20 | wta_w20 | dnd_5e | coc_7e | pathfinder_2e | generic
 sistema_activo: "vtm_v20"
 
 # Ruta a los archivos de sistema
