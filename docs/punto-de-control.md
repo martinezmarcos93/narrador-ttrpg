@@ -1,11 +1,7 @@
 <!-- PUNTO-DE-CONTROL -->
-**Tarea actual:** reparación, unificación y web completa del narrador, terminadas y en revisión.
+**Tarea actual:** reparación, unificación y web completa del narrador, terminadas y fusionadas en `main` (0.7.0, 2026-12-29).
 
-**Ramas (cada una nace de la anterior; `main` sin tocar):**
-`claude/barrido-2026-10-19` → `claude/etapa-1-reparar` → `claude/etapa-1b-modelos-opencode`
-→ `claude/etapa-2-unificar` → `claude/etapa-3-web`
-
-**Próximo paso:** Marcos revisa jugando (`python main.py`) y autoriza el merge a `main`.
+**Próximo paso:** jugar una partida real (`python main.py`) y anotar lo que falle.
 
 **Bloqueos:** ninguno.
 
