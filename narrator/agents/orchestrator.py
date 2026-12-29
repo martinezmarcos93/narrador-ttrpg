@@ -11,6 +11,7 @@ import yaml
 
 from narrator import resolve_path
 from narrator.agents.narrator_agent import NarratorAgent
+from narrator.core import fronts as fronts_core
 from narrator.core import lorebook, mention_detector, secrets
 from narrator.core.causality_engine import CausalityEngine
 from narrator.core.entity_registry import EntityRegistry
@@ -27,7 +28,6 @@ from narrator.core.theory_engine import (
     InvestigationEngine,
     MasterMoveEngine,
     PacingToneAgent,
-    WorldSimulationEngine,
 )
 from narrator.core.turn_contract import TurnContract
 from narrator.core.vault_writer import VaultWriter
@@ -40,7 +40,8 @@ _THEORY_ENGINE_PATH = Path(__file__).parent.parent / "core" / "theory_engine"
 
 
 class Orchestrator:
-    def __init__(self, config_path: str = "./config/config.yaml"):
+    def __init__(self, config_path: str = "./config/config.yaml", campaign_dir: "str | Path | None" = None):
+        """Con ``campaign_dir`` el estado y el vault son los de esa carpeta."""
         self.config = self._load_config(config_path)
 
         # Rutas del config ancladas a la raíz del proyecto (no al CWD)
@@ -51,6 +52,10 @@ class Orchestrator:
         brain_embedding_model = brain_cfg.get("embedding_model", "nomic-embed-text")
         state_path = str(resolve_path(self.config.get("estado", {}).get("path", "estado_campana.yaml")))
 
+        if campaign_dir:
+            vault_path = str(Path(campaign_dir) / "vault")
+            state_path = str(Path(campaign_dir) / "estado.yaml")
+
         self.builder = PromptBuilder(systems_path=systems_path)
         self.retriever = VaultRetriever(
             vault_path=vault_path,
@@ -59,14 +64,11 @@ class Orchestrator:
         )
         self.state = StateManager(state_path=state_path)
         self.state.load()
+        self.sync_fronts()
         self.scenes = SceneManager(retriever=self.retriever, state=self.state)
 
         self.master_moves = MasterMoveEngine(config_path=_THEORY_ENGINE_PATH)
         self.pacing_agent = PacingToneAgent(config_path=_THEORY_ENGINE_PATH)
-        self.world_sim = WorldSimulationEngine(
-            config_path=_THEORY_ENGINE_PATH,
-            vault_path=Path(vault_path),
-        )
         self.investigation = InvestigationEngine(
             config_path=_THEORY_ENGINE_PATH,
             vault_path=Path(vault_path),
@@ -97,6 +99,16 @@ class Orchestrator:
         except Exception as e:
             logger.error("Config ilegible en %s: %s", path, e, exc_info=True)
             return {}
+
+    def sync_fronts(self) -> None:
+        """Incorpora frentes nuevos del vault y refleja los relojes en sus notas."""
+        try:
+            notes = self.retriever.get_by_type("frente", max_files=10_000)
+            fronts_core.importar_del_vault(self.state, notes)
+            if fronts_core.reflejar_en_vault(self.state, notes):
+                self.retriever.invalidate_cache()
+        except Exception as exc:
+            logger.error("No se pudieron sincronizar los frentes: %s", exc, exc_info=True)
 
     # ── Transacción de turno ──────────────────────────────────
     @property
@@ -129,22 +141,18 @@ class Orchestrator:
 
     # ── Theory engine ─────────────────────────────────────────
     def get_world_status_text(self) -> str:
-        """Resumen del WorldSimulationEngine para el system prompt."""
-        status = self.world_sim.get_world_status()
-        lines = []
-        critical = status.get("critical_fronts", {})
-        if critical:
-            lines.append("Frentes críticos: " + ", ".join(
-                f"{n} (etapa {s})" for n, s in critical.items()
-            ))
-        rep = status.get("reputation", {})
-        if rep:
-            lines.append("Reputación: " + ", ".join(
-                f"{f}: {v:+d}" for f, v in rep.items()
-            ))
-        events = status.get("recent_events", [])
-        if events:
-            lines.append("Eventos recientes:\n" + "\n".join(f"  - {e}" for e in events[-3:]))
+        """Situación del mundo para mostrarle a la persona que juega."""
+        scene = self.state.data.get("escena_actual", {})
+        lines = [
+            f"Sesión {self.state.get_session_number()} · turno {scene.get('turno_narrativo', 0)}",
+            f"Lugar: {scene.get('locacion') or 'sin definir'}",
+        ]
+        if present := scene.get("npcs_presentes"):
+            lines.append("En escena: " + ", ".join(present))
+        if clocks := self.state.get_clocks_summary():
+            lines.append("Relojes:\n" + clocks)
+        if combat := self.state.get_combat_status_text():
+            lines.append(combat)
         return "\n".join(lines)
 
     def get_investigation_hint(self, app_state: dict) -> str:
@@ -196,7 +204,8 @@ class Orchestrator:
             if not nombre or event_type not in reactivo:
                 continue
             ya_lleno = self.state.is_clock_full(nombre)
-            self.state.add_front(nombre, meta.get("escasez", ""))
+            if not self.state.get_front(nombre):
+                fronts_core.importar_del_vault(self.state, [front])
             self.state.advance_front_clock(nombre, ticks)
             if not ya_lleno and self.state.is_clock_full(nombre):
                 self._pending_interruption = nombre
@@ -351,7 +360,6 @@ class Orchestrator:
             max_npcs=6, present=self.state.data["escena_actual"].get("npcs_presentes"),
         )
         active_fronts = self.retriever.get_active_fronts_summary()
-        world_status = self.get_world_status_text()
         pacing, master_move, investigation_hint, forced_event, unlocked = "", None, "", "", []
         if advance:
             pacing = self.pacing_agent.tick()["instruction"]
@@ -379,7 +387,6 @@ class Orchestrator:
             active_fronts=active_fronts,
             pacing_instruction=pacing,
             master_move=master_move,
-            world_status=world_status,
             investigation_hint=investigation_hint,
             mechanical_resolution=app_state.get("resolucion_mecanica", ""),
             scenes_info=scenes_info,
@@ -454,28 +461,6 @@ class Orchestrator:
                 payload.update(applied=retry.applied, changes=retry.changes,
                                validation=retry.report.to_dict())
         return payload
-
-    def apply_world_advances(self, advances: list[dict]) -> list[str]:
-        """Aplica avances de mundo en el límite de servicio, no desde la UI."""
-        applied = []
-        for adv in advances or []:
-            nombre = str(adv.get("nombre") or "").strip()
-            if not nombre:
-                continue
-            try:
-                ticks = int(adv.get("ticks", 1))
-            except (TypeError, ValueError):
-                ticks = 1
-            razon = str(adv.get("razon") or "").strip()
-            self.state.add_front(nombre, razon)
-            self.state.advance_front_clock(nombre, ticks)
-            if self.world_sim.get_front_stage(nombre) is None:
-                self.world_sim.initialize_front(
-                    nombre, razon, initial_stage=0, max_stage=6
-                )
-            self.world_sim.advance_front(nombre, ticks)
-            applied.append(nombre)
-        return applied
 
     def evaluate_causality(self, event_text: str = "", *, next_turn: bool = False) -> dict:
         """Activa consecuencias pendientes cuando su trigger/due ya se cumple."""

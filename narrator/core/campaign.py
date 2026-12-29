@@ -7,7 +7,8 @@ Un manifiesto YAML declara todo lo necesario para empezar a jugar:
     npcs: [{nombre, rol, amenaza, faccion}]
     locaciones: [{nombre, distrito, descripcion}]
     facciones: [{slug, nombre, agenda}]
-    frentes: [{nombre, faccion, objetivo, segmentos, umbrales, al_llenarse, avance_por_sesion}]
+    frentes: [{nombre, faccion, objetivo, segmentos, umbrales, al_llenarse,
+              avance_por_sesion, reactivo_a}]     # reactivo_a: combate, persecucion, horror...
     relaciones: [{source, target, relation, strength}]
     secretos: [{id, tema, verdad, pistas, sobre: {tipo, nombre}}]
     consecuencias: [{texto, trigger, due, effects}]
@@ -28,6 +29,7 @@ import yaml
 
 from narrator.core import secrets
 from narrator.core.entity_registry import fold_name
+from narrator.core.event_classifier import EVENT_KEYWORDS
 from narrator.logger import logger
 
 SECTIONS = {
@@ -85,6 +87,8 @@ def validate_manifest(data: dict, systems_path: str | Path = "data/systems") -> 
         for link in front.get("al_llenarse") or []:
             if fold_name(link.get("frente")) not in fronts:
                 errors.append(f"frente '{front.get('nombre')}' empuja a frente inexistente '{link.get('frente')}'")
+        if extra := set(front.get("reactivo_a") or []) - set(EVENT_KEYWORDS):
+            errors.append(f"frente '{front.get('nombre')}': reactivo_a desconocido {sorted(extra)}")
         segments = int(front.get("segmentos", 6) or 6)
         for value in (front.get("umbrales") or {}):
             if not 0 < int(value) <= segments:
@@ -128,6 +132,14 @@ def _write_note(path: Path, front: dict, body: str) -> None:
     path.write_text(f"---\n{head}---\n\n{body}\n", encoding="utf-8")
 
 
+def _front_body(front: dict) -> str:
+    segments = int(front.get("segmentos", 6))
+    thresholds = {int(k): v for k, v in (front.get("umbrales") or {}).items()}
+    lines = [f"# Frente: {front['nombre']}", "", str(front.get("objetivo") or ""), "", "## Reloj", ""]
+    lines += [f"{i}. [ ] {thresholds.get(i, '')}".rstrip() for i in range(1, segments + 1)]
+    return "\n".join(lines)
+
+
 def load_campaign(data: dict, state, vault_path: str | Path, *,
                   systems_path: str | Path = "data/systems") -> dict[str, Any]:
     """Valida y carga el manifiesto sobre un estado en blanco.
@@ -166,6 +178,11 @@ def load_campaign(data: dict, state, vault_path: str | Path, *,
                 on_full=front.get("al_llenarse"),
                 advance_per_session=int(front.get("avance_por_sesion", 0) or 0),
             )
+            _write_note(
+                vault / "Frentes" / f"{_safe_filename(front['nombre'])}.md",
+                {"tipo": "frente", "nombre": front["nombre"], "estado": "activo",
+                 "escasez": front.get("objetivo", ""), "reactivo_a": front.get("reactivo_a") or []},
+                _front_body(front))
         for npc in data.get("npcs") or []:
             front = {"tipo": "npc", "nombre": npc["nombre"], "estado": "vivo"}
             front.update({k: v for k, v in npc.items() if k not in {"nombre", "descripcion"}})
@@ -194,6 +211,8 @@ def load_campaign(data: dict, state, vault_path: str | Path, *,
         if scene.get("locacion"):
             state.set_location(scene["locacion"])
         state.data["escena_actual"]["npcs_presentes"] = list(scene.get("npcs_presentes") or [])
+        state.data["meta"]["relojes_unificados"] = True
+        state.save()
         state.end_batch()
     except Exception:
         logger.error("Fallo cargando la campaña; se descarta el batch", exc_info=True)

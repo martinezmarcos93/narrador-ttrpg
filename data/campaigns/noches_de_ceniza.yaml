@@ -63,6 +63,7 @@ frentes:
     objetivo: "Tomar el Elíseo"
     segmentos: 6
     umbrales: {3: "Los anarquistas atacan a un ghoul de la Camarilla"}
+    reactivo_a: [combate]
 
 relaciones:
   - {source: "Lucía Ferro", target: "Hermana Clara", relation: amistad, strength: 50}

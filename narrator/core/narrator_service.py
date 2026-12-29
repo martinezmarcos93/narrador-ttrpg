@@ -11,7 +11,7 @@ from time import perf_counter
 
 from narrator import resolve_path
 from narrator.agents.orchestrator import Orchestrator
-from narrator.core import dice_first_guard, secrets
+from narrator.core import dice_first_guard, fronts, secrets
 from narrator.core.event_classifier import detect_event_type
 from narrator.core.llm_client import is_llm_error
 from narrator.core.memory_manager import MemoryManager
@@ -28,13 +28,14 @@ class TurnFailed(RuntimeError):
 class NarratorService:
     """API de dominio para una sesión de narración."""
 
-    def __init__(self, config_path: str = "./config/config.yaml"):
-        self.orchestrator = Orchestrator(config_path=config_path)
+    def __init__(self, config_path: str = "./config/config.yaml", *,
+                 campaign_dir: "str | Path | None" = None, models: "ModelRouter | None" = None):
+        self.orchestrator = Orchestrator(config_path=config_path, campaign_dir=campaign_dir)
         self.narrator_agent = self.orchestrator.narrator_agent
         self.rule_arbiter = RuleArbiter(builder=self.orchestrator.builder)
         config = self.orchestrator.config
         prefs = (config.get("preferencias") or {}).get("path")
-        self.models = ModelRouter(config, resolve_path(prefs) if prefs else None)
+        self.models = models or ModelRouter(config, resolve_path(prefs) if prefs else None)
 
     @property
     def state_manager(self):
@@ -113,9 +114,6 @@ class NarratorService:
         if not changes:
             return {"applied": False, "changes": [], "validation": {"valid": False}}
         return self.apply_proposal({"character_changes": changes}, app_state=app_state)
-
-    def apply_world_advances(self, advances: list[dict]) -> list[str]:
-        return self.orchestrator.apply_world_advances(advances)
 
     def evaluate_causality(self, event_text: str = "", *, next_turn: bool = False) -> dict:
         return self.orchestrator.evaluate_causality(
@@ -233,7 +231,7 @@ class NarratorService:
         # La tirada ya fue narrada: no debe repetirse en el turno siguiente.
         app_state.pop("resolucion_mecanica", None)
         app_state.pop("tirada_banda", None)
-        self._write_vault_log(player_text, result["text"])
+        self._write_vault(player_text, result["text"])
         if not defer_memory:
             self.consolidate_memory(app_state, llm)
         return result
@@ -367,15 +365,36 @@ class NarratorService:
         state.start_session()
         self.reset_session_pacing()
         if self.live_vault_updates:
-            meta = state.data["meta"]
-            self.orchestrator.vault_writer.start_session(
-                state.get_session_number(), system_name or meta.get("sistema", ""),
-                meta.get("campana", ""),
-            )
+            self.orchestrator.sync_fronts()
+            self._ensure_session_log(system_name, new=True)
         return state.get_session_number()
 
-    def _write_vault_log(self, player_text: str, text: str) -> None:
+    def _ensure_session_log(self, system_name: str = "", *, new: bool = False) -> None:
+        """Abre el log de la sesión en curso (también tras reiniciar el programa)."""
+        writer, meta = self.orchestrator.vault_writer, self.state_manager.data["meta"]
+        if new or writer._session_file is None:
+            writer.start_session(self.state_manager.get_session_number(),
+                                 system_name or meta.get("sistema", ""), meta.get("campana", ""))
+
+    def advance_world(self, llm, *, system_slug: str = "generic", on_progress=None) -> dict:
+        """Descanso entre sesiones: mueve frentes, simula NPCs y deja un informe.
+
+        Todo o nada, como un turno: si el modelo no responde no se mueve nada.
+        """
+        with self.orchestrator.turn_transaction():
+            result = self.create_world_agent(llm).run(
+                system_slug=system_slug, session_number=self.state_manager.get_session_number(),
+                on_progress=on_progress,
+            )
         if self.live_vault_updates:
+            self.orchestrator.sync_fronts()
+        return result
+
+    def _write_vault(self, player_text: str, text: str) -> None:
+        """El vault de Obsidian refleja lo jugado; nunca es la fuente del estado."""
+        if self.live_vault_updates:
+            self.orchestrator.sync_fronts()
+            self._ensure_session_log()
             self.orchestrator.vault_writer.on_narrator_response_safe(
                 player_text, text, session_number=self.state_manager.get_session_number(),
                 is_important=self.narrator_agent.is_important_event(text),
@@ -414,7 +433,7 @@ class NarratorService:
         return self.orchestrator.state.get_clocks_summary()
 
     def fronts_with_clocks(self) -> list:
-        return self.orchestrator.retriever.get_fronts_with_clocks()
+        return fronts.panel(self.state_manager)
 
     def scenes_status(self) -> str:
         return self.orchestrator.scenes.get_status_summary()

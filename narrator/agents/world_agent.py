@@ -1,6 +1,6 @@
 """
 World Agent — simula el avance autónomo del mundo entre sesiones.
-Lee los Frentes del vault, decide cuáles avanzan sus relojes, simula
+Lee los Frentes del estado, decide cuáles avanzan sus relojes, simula
 acciones de NPCs de alta amenaza, y genera un informe de downtime narrativo.
 """
 
@@ -8,9 +8,11 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable
 
-from narrator.core.llm_client import LLMClient
+from narrator.core.entity_registry import fold_name
+from narrator.core.fronts import change_clock, panel
+from narrator.core.llm_client import LLMClient, is_llm_error
 from narrator.core.retriever import VaultRetriever
 from narrator.core.state_manager import StateManager
 from narrator.logger import logger
@@ -65,15 +67,15 @@ class WorldAgent:
         self.state = state
 
     def _call(self, prompt: str, max_tokens: int = 400) -> str:
-        return self.llm.chat(
-            [{"role": "user", "content": prompt}],
-            max_tokens=max_tokens,
-        )
+        text = self.llm.chat([{"role": "user", "content": prompt}], max_tokens=max_tokens)
+        if is_llm_error(text):
+            raise RuntimeError(text.strip() or "el modelo no respondió")
+        return text
 
     # ── Lectura de frentes ────────────────────────────────────
     def _get_fronts_data(self) -> list[dict]:
-        """Lee todos los frentes del vault con su estado de reloj."""
-        return self.retriever.get_fronts_with_clocks()
+        """Frentes en marcha, con su reloj, según el estado de la campaña."""
+        return [f for f in panel(self.state) if f["tick"] < f["max"]]
 
     def _format_fronts_summary(self, fronts: list[dict]) -> str:
         lines = []
@@ -85,45 +87,6 @@ class WorldAgent:
                 f"[{estado}] escasez: {f.get('escasez', '?')}"
             )
         return "\n".join(lines) if lines else "Sin frentes activos."
-
-    # ── Avance de relojes en archivos MD ─────────────────────
-    def _advance_clock_in_file(self, front_path: Path, ticks: int) -> int:
-        """
-        Reemplaza 'ticks' ocurrencias de '[ ]' por '[x]' en el archivo MD.
-        Devuelve cuántos ticks se aplicaron realmente.
-        """
-        try:
-            content = front_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return 0
-
-        applied = 0
-        for _ in range(ticks):
-            new_content = content.replace("[ ]", "[x]", 1)
-            if new_content == content:
-                break  # no quedan casillas vacías
-            content = new_content
-            applied += 1
-
-        if applied:
-            front_path.write_text(content, encoding="utf-8")
-        return applied
-
-    def _find_front_file(self, nombre: str) -> Optional[Path]:
-        """Busca el archivo MD de un frente por nombre (aproximado)."""
-        fronts_dir = self.retriever.vault_path / "Frentes"
-        if not fronts_dir.exists():
-            return None
-        nombre_norm = nombre.lower().replace(" ", "_")
-        for f in fronts_dir.glob("*.md"):
-            if nombre_norm in f.stem.lower() or f.stem.lower() in nombre_norm:
-                return f
-        # fallback: buscar por cualquier parte del nombre
-        for f in fronts_dir.glob("*.md"):
-            words = nombre.lower().split()
-            if any(w in f.stem.lower() for w in words if len(w) > 3):
-                return f
-        return None
 
     # ── Decisión de qué frentes avanzan ──────────────────────
     def decide_front_advances(
@@ -177,41 +140,37 @@ class WorldAgent:
             logger.warning("WorldAgent: respuesta del LLM no es JSON válido: %s", e)
             return []
 
-    # ── Aplicar avances al vault ──────────────────────────────
+    # ── Aplicar avances ───────────────────────────────────────
     def apply_advances(
         self,
         advances: list[dict],
         on_progress: Callable[[str], None] = None,
     ) -> list[dict]:
-        """
-        Aplica los avances de reloj a los archivos MD del vault.
-        Devuelve lista de avances realmente aplicados con info adicional.
-        """
+        """Mueve los relojes del estado. Ignora frentes que no existen y
+        recorta los ticks: es la salida de un modelo, no una orden."""
+        names = {fold_name(name): name for name in self.state.data.get("frentes") or {}}
         applied = []
         for adv in advances:
-            nombre = adv.get("nombre", "")
-            ticks = int(adv.get("ticks", 1))
-            razon = adv.get("razon", "")
-
-            front_path = self._find_front_file(nombre)
-            if not front_path:
-                on_progress and on_progress(f"  ⚠ No encontré archivo para: {nombre}")
+            if not isinstance(adv, dict):
                 continue
-
-            ticks_aplicados = self._advance_clock_in_file(front_path, ticks)
-            if ticks_aplicados:
-                on_progress and on_progress(
-                    f"  ⏰ {nombre}: +{ticks_aplicados} tick(s) — {razon}"
-                )
-                applied.append({
-                    "nombre": nombre,
-                    "ticks": ticks_aplicados,
-                    "razon": razon,
-                    "path": str(front_path),
-                })
+            nombre = names.pop(fold_name(adv.get("nombre")), None)  # uno por frente
+            if nombre is None:
+                on_progress and on_progress(f"  ⚠ Frente desconocido o repetido: {adv.get('nombre')}")
+                continue
+            try:
+                ticks = min(max(int(adv.get("ticks", 1)), 0), 2)
+            except (TypeError, ValueError):
+                ticks = 1
+            reloj = self.state.data["relojes"][self.state.data["frentes"][nombre].get("reloj", nombre)]
+            antes = reloj["llenos"]
+            eventos = change_clock(
+                self.state, self.state.data["frentes"][nombre].get("reloj", nombre), ticks, actor="downtime")
+            if avance := reloj["llenos"] - antes:
+                razon = str(adv.get("razon") or "")
+                on_progress and on_progress(f"  ⏰ {nombre}: +{avance} tick(s) — {razon}")
+                applied.append({"nombre": nombre, "ticks": avance, "razon": razon, "eventos": eventos[1:]})
             else:
-                on_progress and on_progress(f"  ✓ {nombre}: reloj ya completo.")
-
+                on_progress and on_progress(f"  ✓ {nombre}: sin cambios.")
         return applied
 
     # ── Narrativa de downtime ─────────────────────────────────
@@ -294,13 +253,13 @@ class WorldAgent:
 
         # 1. Leer frentes actuales
         fronts = self._get_fronts_data()
-        on_progress and on_progress(f"  {len(fronts)} frentes encontrados en el vault.")
+        on_progress and on_progress(f"  {len(fronts)} frentes en marcha.")
 
         # 2. Decidir cuáles avanzan
         advances_planned = self.decide_front_advances(fronts, system_slug, on_progress)
         on_progress and on_progress(f"  {len(advances_planned)} frentes seleccionados para avanzar.")
 
-        # 3. Aplicar avances en los archivos MD
+        # 3. Mover los relojes
         advances_applied = self.apply_advances(advances_planned, on_progress)
 
         # 4. Simular acciones de NPCs

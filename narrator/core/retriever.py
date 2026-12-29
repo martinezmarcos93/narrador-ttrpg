@@ -4,7 +4,6 @@ El vault son archivos Markdown con frontmatter YAML.
 Sprint 3: búsqueda semántica via Embedder (fallback a keyword si no disponible).
 """
 
-import re
 from pathlib import Path
 from typing import Optional
 
@@ -401,29 +400,6 @@ class VaultRetriever:
             escasez = m.get("escasez", "")
             lines.append(f"- {name} [{estado}]{': ' + escasez if escasez else ''}")
         return "\n".join(lines)
-
-    def get_fronts_with_clocks(self) -> list[dict]:
-        """
-        Devuelve frentes con información de reloj para el panel de estado.
-        Cada item: {"nombre": str, "estado": str, "escasez": str, "tick": int, "max": int}
-        """
-        fronts = self.get_by_type("frente")
-        result = []
-        for f in fronts:
-            m = f["meta"]
-            body = f["body"]
-            # Solo casillas de checklist reales: \[.\] contaba falsos ticks
-            # con [1], [a], etc. en el cuerpo del frente.
-            checked = len(re.findall(r"\[[xX]\]", body))
-            total = checked + len(re.findall(r"\[ \]", body))
-            result.append({
-                "nombre": m.get("nombre", "?"),
-                "estado": m.get("estado", "latente"),
-                "escasez": m.get("escasez", ""),
-                "tick": checked,
-                "max": total if total > 0 else 6,
-            })
-        return result
 
     def vault_is_empty(self) -> bool:
         return len(self._all_md_files()) == 0

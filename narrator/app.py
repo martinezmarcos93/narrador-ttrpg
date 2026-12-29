@@ -1262,13 +1262,9 @@ def run_world_agent():
     def run():
         try:
             llm = _narrator_llm()
-            agent = _narrator_service.create_world_agent(llm)
-            result = agent.run(
-                system_slug=state.get("system_slug", "generic"),
-                session_number=state.get("session_number", 1),
-                on_progress=on_progress,
+            result = _narrator_service.advance_world(
+                llm, system_slug=state.get("system_slug", "generic"), on_progress=on_progress,
             )
-            _narrator_service.apply_world_advances(result.get("advances", []))
             summary = (
                 f"Mundo avanzado: {result['frentes_avanzados']} frentes, "
                 f"{result['npcs_simulados']} NPCs simulados.\n\n"
