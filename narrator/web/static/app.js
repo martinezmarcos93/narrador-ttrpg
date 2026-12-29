@@ -79,7 +79,10 @@ $("turn-form").addEventListener("submit", async (ev) => {
         if (!event || !data) continue;
         const payload = JSON.parse(data[1]);
         if (event[1] === "chunk") { streamed += payload.text; out.textContent = streamed; }
-        if (event[1] === "done") { out.textContent = payload.text; }
+        if (event[1] === "done") {
+          if (payload.error) { out.remove(); showError(`El narrador no respondió: ${payload.error}`); $("action").value = text; }
+          else out.textContent = payload.text;
+        }
         if (event[1] === "error") { showError("El turno falló; revisá los logs del servidor."); }
       }
     }

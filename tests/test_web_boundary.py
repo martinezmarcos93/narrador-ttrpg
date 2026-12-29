@@ -6,7 +6,10 @@ class FakeNarrator:
     def world_status(self):
         return "ok"
 
-    def resolve_roll(self, **kwargs):
+    def consolidate_memory(self, app_state, llm):
+        return False
+
+    def resolve_roll_with_costs(self, **kwargs):
         return {"success": True}
 
 

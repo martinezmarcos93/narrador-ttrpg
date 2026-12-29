@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from narrator.web.session_store import WebSession
+from narrator.web.session_store import ADMIN, WebSession
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sesiones (
@@ -135,6 +135,8 @@ class WebStore:
         """Crea una clave; devuelve (id, texto plano). El texto no se guarda."""
         if not str(owner).strip():
             raise ValueError("la clave necesita un dueño")
+        if owner.strip().lower() == ADMIN:
+            raise ValueError(f"'{ADMIN}' está reservado: vería las sesiones de todos")
         key_id = secrets.token_hex(6)
         token = f"nrr_{secrets.token_urlsafe(32)}"
         with self._lock, self._conn() as conn:

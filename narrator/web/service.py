@@ -10,9 +10,8 @@ import threading
 from typing import Any, Callable
 
 from narrator.core.narrator_service import NarratorService
-from narrator.web.session_store import SessionStore, WebSession
-
-ADMIN = "admin"
+from narrator.logger import logger
+from narrator.web.session_store import ADMIN, SessionStore, WebSession
 
 
 class WebApplicationService:
@@ -62,25 +61,50 @@ class WebApplicationService:
         return self.narrator.world_status()
 
     def resolve_roll(self, request: Any, owner: str | None = None) -> dict[str, Any] | None:
-        self.require_session(request.session_id, owner)
-        return self.narrator.resolve_roll(
-            action_text=request.action_text,
-            character=request.character,
-            system_slug=request.system_slug,
-            rolls=request.rolls,
-            sides=request.sides,
-        )
+        """Resuelve la tirada y la deja en la sesión para que la narre el próximo turno."""
+        with self._turn_lock:
+            session = self.require_session(request.session_id, owner)
+            app_state = self._app_state(session)
+            if request.character and not app_state.get("character"):
+                app_state["character"] = request.character
+            result = self.narrator.resolve_roll_with_costs(
+                action_text=request.action_text, app_state=app_state,
+                rolls=request.rolls, sides=request.sides,
+            )
+            self.sessions.save(session)
+        return result
+
+    @staticmethod
+    def _app_state(session: WebSession) -> dict[str, Any]:
+        return session.data.setdefault("app_state", {
+            "system_slug": session.system, "messages": [], "character": {},
+        })
+
+    def _consolidate(self, session_id: str) -> None:
+        """Resume la memoria después de responder, sin demorar al jugador."""
+        with self._turn_lock:
+            session = self.sessions.get(session_id)
+            if session is None:
+                return
+            try:
+                if self.narrator.consolidate_memory(self._app_state(session), self.llm):
+                    self.sessions.save(session)
+            except Exception as exc:
+                logger.error("Falló la memoria de la sesión: %s", exc, exc_info=True)
 
     def submit_turn(self, session_id: str, text: str, owner: str | None = None,
                     on_chunk: Callable[[str], None] | None = None) -> dict[str, Any]:
-        session = self.require_session(session_id, owner)
-        app_state = session.data.setdefault("app_state", {
-            "system_slug": session.system, "messages": [], "character": {},
-        })
+        self.require_session(session_id, owner)  # 404 sin esperar el turno en curso
         with self._turn_lock:
-            result = self.narrator.run_turn(app_state, text, self.llm, on_chunk=on_chunk)
-        session.data["app_state"] = app_state
-        self.sessions.save(session)
+            # Se lee dentro del lock: si no, dos turnos simultáneos parten del
+            # mismo historial y el segundo pisa al primero.
+            session = self.require_session(session_id, owner)
+            result = self.narrator.run_turn(
+                self._app_state(session), text, self.llm, on_chunk=on_chunk, defer_memory=True,
+            )
+            self.sessions.save(session)
+        if not result.get("error"):
+            threading.Thread(target=self._consolidate, args=(session_id,), daemon=True).start()
         contract = result.get("contract") or {}
         return {
             "session_id": session_id,
@@ -88,6 +112,8 @@ class WebApplicationService:
             "text": result["text"],
             "intent": result.get("intent", ""),
             "proposal_applied": bool((result.get("proposal_result") or {}).get("applied")),
+            "error": result.get("error", ""),
+            "suggested_roll": result.get("suggested_roll"),
             "leaks": len(result.get("leaks") or []),
             "errors": contract.get("errors", []),
         }

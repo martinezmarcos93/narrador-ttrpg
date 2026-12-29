@@ -12,6 +12,8 @@ from threading import RLock
 from time import time
 from typing import Any
 
+ADMIN = "admin"  # dueño reservado: la clave maestra del servidor
+
 
 @dataclass
 class WebSession:

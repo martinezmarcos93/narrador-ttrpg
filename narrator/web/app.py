@@ -25,7 +25,8 @@ from narrator.web.schemas import (
     TurnRequest,
     error_payload,
 )
-from narrator.web.service import ADMIN, WebApplicationService
+from narrator.web.service import WebApplicationService
+from narrator.web.session_store import ADMIN
 
 
 class RateLimiter:
@@ -104,6 +105,7 @@ def create_app(
             )), 413
         if request.path == "/api/v1/health" or request.path == "/" or request.path.startswith("/static/"):
             return  # la página y sus recursos son públicos; la API exige clave
+        address = request.remote_addr or "local"
         supplied = request.headers.get("Authorization", "")
         token = supplied[7:].strip() if supplied.startswith("Bearer ") else ""
         stored_keys = service.sessions.hay_claves_activas()
@@ -112,13 +114,18 @@ def create_app(
         elif stored_keys and (owner := service.sessions.owner_de_clave(token)):
             request.owner = owner
         elif api_key or stored_keys:
+            # Los intentos sin clave válida también cuentan: frena la fuerza bruta.
+            if not limiter.allow(f"sin-clave:{address}"):
+                return jsonify(error_payload(
+                    "rate_limited", "too many requests", request_id=request.request_id,
+                )), 429
             return jsonify(error_payload(
                 "unauthorized", "authentication required",
                 request_id=request.request_id,
             )), 401
         else:
             request.owner = "local"  # desarrollo local sin claves configuradas
-        identity = request.owner if request.owner != "local" else (request.remote_addr or "local")
+        identity = request.owner if request.owner != "local" else address
         if not limiter.allow(identity):
             return jsonify(error_payload(
                 "rate_limited", "too many requests", request_id=request.request_id,
