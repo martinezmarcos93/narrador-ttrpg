@@ -61,6 +61,17 @@ class MemoryManager:
             return list(messages)
         return list(messages[-self.working_window:])
 
+    def get_unsummarized_messages(self, messages: "list[dict]") -> "list[dict]":
+        """Ventana reciente más lo que salió de ella y todavía no se resumió.
+
+        Entre lote y lote quedaban hasta ``batch_size - 1`` mensajes que no
+        estaban ni en la ventana ni en un resumen: el narrador los olvidaba.
+        """
+        with self._lock:
+            pending = len(messages) - self._summarized_upto
+        size = min(max(self.working_window, pending), self.working_window + self.batch_size)
+        return list(messages[-size:])
+
     # ── Capa 2: resúmenes episódicos ──────────────────────────
     def get_summary_text(self) -> str:
         with self._lock:

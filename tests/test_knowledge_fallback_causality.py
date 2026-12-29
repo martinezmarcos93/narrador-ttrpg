@@ -49,7 +49,7 @@ def test_invalid_structured_proposal_has_explicit_narration_only_fallback():
     service = NarratorService.__new__(NarratorService)
 
     class Orchestrator:
-        def validate_and_apply_proposal(self, proposal, app_state=None):
+        def validate_and_apply_proposal(self, proposal, app_state=None, *, partial=False):
             return {
                 "applied": False,
                 "changes": [],

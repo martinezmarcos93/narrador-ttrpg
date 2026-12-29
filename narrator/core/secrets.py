@@ -76,6 +76,13 @@ def known_count(entry: dict, *, character: str = "") -> int:
     return int(found.get("jugador", 0) or 0)
 
 
+def shared_count(entry: dict, *, character: str = "") -> int:
+    """Pistas conocidas en la mesa: lo que sabe el jugador o su personaje.
+    En una partida en solitario ambos son la misma persona frente al narrador."""
+    player = known_count(entry)
+    return max(player, known_count(entry, character=character)) if character else player
+
+
 def status(entry: dict, *, character: str = "") -> str:
     known = known_count(entry, character=character)
     if known <= 0:
@@ -132,11 +139,11 @@ def narrator_section(state, *, character: str = "", scene_entities: list[str] | 
     for secret_id, entry in _bucket(state).items():
         if not _relevant(entry, entities):
             continue
-        known = known_count(entry, character=character)
+        known = shared_count(entry, character=character)
         clues = entry.get("pistas", [])
         about = (entry.get("sobre") or {}).get("nombre", "")
         header = f"- {entry.get('tema')}" + (f" (sobre {about})" if about else "")
-        st = status(entry, character=character)
+        st = "oculto" if not known else ("revelado" if known >= len(clues) else "parcial")
         if st == "revelado":
             lines.append(f"{header} — REVELADO: {entry.get('verdad')}")
         else:
@@ -155,18 +162,20 @@ def narrator_section(state, *, character: str = "", scene_entities: list[str] | 
 
 
 def _ngrams(text: str, n: int = _LEAK_NGRAM) -> set[tuple[str, ...]]:
+    """4-gramas con al menos dos palabras de contenido ("de la ciudad de" no delata nada)."""
     words = _WORD_RE.findall(fold_name(text))
-    return {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
+    grams = (tuple(words[i:i + n]) for i in range(len(words) - n + 1))
+    return {gram for gram in grams if sum(len(word) > 3 for word in gram) >= 2}
 
 
 def hidden_material(state, *, character: str = "") -> list[tuple[str, str]]:
     """(secreto, texto) que todavía no debe aparecer: verdad y pistas lejanas."""
     hidden = []
     for secret_id, entry in _bucket(state).items():
-        if status(entry, character=character) == "revelado":
+        known = shared_count(entry, character=character)
+        if known >= len(entry.get("pistas", [])):
             continue
         hidden.append((secret_id, entry.get("verdad", "")))
-        known = known_count(entry, character=character)
         for clue in entry.get("pistas", [])[known + 1:]:
             hidden.append((secret_id, clue))
     return hidden
@@ -183,6 +192,24 @@ def find_leaks(text: str, state, *, character: str = "") -> list[str]:
         if material_grams and grams & material_grams and secret_id not in leaked:
             leaked.append(secret_id)
     return leaked
+
+
+def redact_leaks(text: str, state, *, character: str = "") -> tuple[str, list[str]]:
+    """Quita las oraciones que delatan material oculto; devuelve (texto, secretos)."""
+    leaked = find_leaks(text, state, character=character)
+    if not leaked:
+        return text, []
+    pieces = re.split(r"(?<=[.!?…])(\s+)", text)
+    kept = []
+    for i in range(0, len(pieces), 2):
+        if find_leaks(pieces[i], state, character=character):
+            continue
+        kept.append(pieces[i] + (pieces[i + 1] if i + 1 < len(pieces) else ""))
+    clean = "".join(kept).strip()
+    # Un secreto repartido entre dos oraciones no se puede podar de a una.
+    if find_leaks(clean, state, character=character):
+        clean = ""
+    return clean, leaked
 
 
 def validate_discoveries(state, discoveries: Any) -> list[str]:

@@ -64,7 +64,7 @@ class NarratorAgent:
 
     # ── Auto-guardado de entidades + mutación de estado (Fase 11) ────
     # Convención de etiquetas técnicas emitidas por el narrador (ver
-    # PromptBuilder.ENTITY_AUTO_SAVE_RULES) — nunca deben llegar al jugador,
+    # formato anterior a json-proposal, todavía tolerado) — nunca deben llegar al jugador,
     # se limpian con strip_system_tags() antes de mostrar/guardar el mensaje.
     _RE_ENTITY_BLOCK = re.compile(
         r"\[\[(NUEVO_NPC|NUEVA_LOCACION)\]\](.*?)\[\[/\1\]\]", re.DOTALL | re.IGNORECASE

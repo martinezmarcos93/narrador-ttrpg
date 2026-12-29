@@ -13,16 +13,23 @@ class SessionManager:
         self.session_file = self.save_dir / "session.json"
 
     def save_session(self, state: dict) -> str:
+        messages, memory = state.get("messages", []), dict(state.get("memoria_episodica") or {})
+        # Al recortar el historial, el índice de "ya resumido" se corre igual;
+        # lo que todavía no se resumió no se recorta.
+        summarized = int(memory.get("summarized_upto", 0) or 0)
+        cut = max(0, min(len(messages) - 40, summarized)) if memory else max(0, len(messages) - 40)
+        if memory:
+            memory["summarized_upto"] = summarized - cut
         data = {
             "character": state.get("character", {}),
-            "messages": state.get("messages", [])[-40:],
+            "messages": messages[cut:],
             "system_name": state.get("system_name", ""),
             "system_slug": state.get("system_slug", "generic"),
             "manual_name": state.get("manual_name", ""),
             "session_log": state.get("session_log", []),
             "phase": state.get("phase", "idle"),
             "session_number": state.get("session_number", 1),
-            "memoria_episodica": state.get("memoria_episodica", {}),
+            "memoria_episodica": memory,
             "timestamp": datetime.now().isoformat()
         }
         try:

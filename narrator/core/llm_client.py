@@ -11,15 +11,41 @@ import requests
 from narrator.logger import logger
 
 OLLAMA_DEFAULT_URL = "http://localhost:11434"
+DEFAULT_NUM_CTX = 8192
+_CHARS_PER_TOKEN = 3  # cota conservadora para español
+
+
+def is_llm_error(text: str) -> bool:
+    """True si la respuesta es un error del cliente o viene vacía."""
+    return not (text or "").strip() or text.lstrip().startswith("[Error")
+
+
+def fit_messages(messages: list[dict], num_ctx: int, max_tokens: int) -> list[dict]:
+    """Quita los mensajes más viejos (nunca el system ni el último) hasta que entre."""
+    budget = (num_ctx - max_tokens) * _CHARS_PER_TOKEN
+    head = [m for m in messages[:1] if m.get("role") == "system"]
+    rest = messages[len(head):]
+    used = sum(len(m.get("content", "")) for m in head + rest[-1:])
+    kept = rest[-1:]
+    for message in reversed(rest[:-1]):
+        used += len(message.get("content", ""))
+        if used > budget:
+            break
+        kept.insert(0, message)
+    return head + kept
 
 
 class LLMClient:
-    def __init__(self, base_url: str = OLLAMA_DEFAULT_URL, model: str = "llama3.2"):
+    def __init__(self, base_url: str = OLLAMA_DEFAULT_URL, model: str = "llama3.2",
+                 num_ctx: int = DEFAULT_NUM_CTX):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.temperature = 0.85
         self.top_p = 0.9
         self.timeout = 120
+        # Sin num_ctx Ollama usa 4096 y descarta en silencio el principio del
+        # prompt, justo donde van las reglas del narrador.
+        self.num_ctx = int(num_ctx)
         self._thinking: bool | None = None
 
     def supports_thinking(self) -> bool:
@@ -38,12 +64,13 @@ class LLMClient:
     def _base_payload(self, messages: list[dict], max_tokens: int, stream: bool) -> dict:
         payload = {
             "model": self.model,
-            "messages": messages,
+            "messages": fit_messages(messages, self.num_ctx, max_tokens),
             "stream": stream,
             "options": {
                 "temperature": self.temperature,
                 "top_p": self.top_p,
                 "num_predict": max_tokens,
+                "num_ctx": self.num_ctx,
             },
         }
         if self.supports_thinking():
@@ -79,6 +106,9 @@ class LLMClient:
                 json=payload,
                 timeout=self.timeout,
             )
+            if r.status_code != 200:
+                # p.ej. 404 si el modelo no está descargado: antes volvía "".
+                return f"[Error LLM ({r.status_code}): {r.text[:200]}]"
             return self.strip_thinking(r.json().get("message", {}).get("content", ""))
         except Exception as e:
             logger.error("Fallo en llamada síncrona al LLM: %s", e, exc_info=True)

@@ -7,9 +7,20 @@ Dear PyGui, Flask, CLI o una futura API. No importa widgets ni framework web.
 from __future__ import annotations
 
 from pathlib import Path
+from time import perf_counter
 
 from narrator.agents.orchestrator import Orchestrator
+from narrator.core import dice_first_guard, secrets
+from narrator.core.event_classifier import detect_event_type
+from narrator.core.llm_client import is_llm_error
+from narrator.core.memory_manager import MemoryManager
 from narrator.core.rule_arbiter import RuleArbiter
+from narrator.core.stream_filter import StreamFilter
+from narrator.logger import logger
+
+
+class TurnFailed(RuntimeError):
+    """El modelo no produjo una narración utilizable; el turno se deshace."""
 
 
 class NarratorService:
@@ -40,9 +51,13 @@ class NarratorService:
         )
 
     def apply_proposal_with_fallback(self, proposal: dict, app_state: dict | None = None) -> dict:
-        """Aplica la propuesta o degrada explícitamente a narración-only."""
-        result = self.apply_proposal(proposal, app_state=app_state)
-        if result.get("applied"):
+        """Aplica lo válido de la propuesta; si no queda nada, solo narración."""
+        result = self.orchestrator.validate_and_apply_proposal(
+            proposal, app_state=app_state, partial=True,
+        )
+        if result.get("applied") and result.get("rejected"):
+            result["fallback"] = {"mode": "partial", "executed": True}
+        elif result.get("applied"):
             result["fallback"] = {"mode": "stateful", "executed": True}
         else:
             result["fallback"] = {
@@ -93,6 +108,7 @@ class NarratorService:
         if not changes:
             return {"applied": False, "changes": [], "validation": {"valid": False}}
         return self.apply_proposal({"character_changes": changes}, app_state=app_state)
+
     def apply_world_advances(self, advances: list[dict]) -> list[str]:
         return self.orchestrator.apply_world_advances(advances)
 
@@ -128,6 +144,7 @@ class NarratorService:
         system_slug: str,
         rolls: list[int],
         sides: int,
+        context: tuple[str, ...] = (),
     ) -> dict | None:
         return self.rule_arbiter.resolve(
             action_text=action_text,
@@ -135,6 +152,7 @@ class NarratorService:
             system_slug=system_slug,
             rolls=rolls,
             sides=sides,
+            context=context,
         )
 
     def resolve_roll_with_costs(
@@ -146,14 +164,26 @@ class NarratorService:
         sides: int,
     ) -> dict | None:
         """Resuelve la tirada y aplica sus costos (p. ej. Fuerza de Voluntad)
-        como propuesta validada; la UI nunca muta la ficha directamente."""
+        como propuesta validada; la UI nunca muta la ficha directamente.
+
+        El resultado queda en ``app_state`` para que lo narre el próximo turno.
+        """
+        messages = app_state.get("messages") or []
+        previous = [
+            next((m.get("content", "") for m in reversed(messages) if m.get("role") == role), "")
+            for role in ("user", "assistant")
+        ]
         result = self.resolve_roll(
             action_text=action_text,
             character=app_state.get("character") or {},
             system_slug=app_state.get("system_slug", "generic"),
             rolls=rolls,
             sides=sides,
+            context=tuple(previous),
         )
+        if result:
+            app_state["resolucion_mecanica"] = result.get("detalle", "")
+            app_state["tirada_banda"] = result.get("banda", "")
         if result and result.get("costos"):
             applied = self.apply_proposal(
                 {"character_changes": [dict(c) for c in result["costos"]]},
@@ -169,63 +199,182 @@ class NarratorService:
             app_state.get("system_slug", "generic"),
         )
 
+    # ── Turno completo ────────────────────────────────────────
     def run_turn(self, app_state: dict, player_text: str, llm, *, max_tokens: int = 600,
-                 history: int = 8, on_chunk=None) -> dict:
+                 on_chunk=None, defer_memory: bool = False) -> dict:
         """Turno completo sin interfaz: contrato → LLM → propuesta → fugas → persistencia.
 
-        Lo usan la API web y los scripts headless. ``llm`` expone ``chat(messages,
-        max_tokens)``. Devuelve el texto limpio y el resultado trazable del turno.
+        Único camino de un turno, para la web y los scripts. ``llm`` expone
+        ``chat(messages, max_tokens)``. Es una transacción: si el modelo falla,
+        el estado y el historial quedan como antes y vuelve ``error``.
+        Con ``defer_memory`` el llamador debe invocar ``consolidate_memory``.
         """
-        from time import perf_counter
+        messages = app_state.setdefault("messages", [])
+        messages_before = len(messages)
+        try:
+            with self.orchestrator.turn_transaction():
+                result = self._play_turn(app_state, player_text, llm, max_tokens, on_chunk)
+        except TurnFailed as exc:
+            del messages[messages_before:]
+            logger.warning("Turno descartado: %s", exc)
+            return {
+                "text": "", "error": str(exc), "intent": "", "proposal": None,
+                "proposal_result": None, "leaks": [], "context_echo": False,
+                "suggested_roll": None, "contract": {"errors": ["llm_error"], "state_delta": {}},
+            }
+        except BaseException:
+            del messages[messages_before:]
+            raise
+        # La tirada ya fue narrada: no debe repetirse en el turno siguiente.
+        app_state.pop("resolucion_mecanica", None)
+        app_state.pop("tirada_banda", None)
+        self._write_vault_log(player_text, result["text"])
+        if not defer_memory:
+            self.consolidate_memory(app_state, llm)
+        return result
 
-        from narrator.core import secrets
-
+    def _play_turn(self, app_state: dict, player_text: str, llm, max_tokens: int, on_chunk) -> dict:
         started = perf_counter()
-        app_state.setdefault("messages", []).append({"role": "user", "content": player_text})
-        contract = self.prepare_turn(app_state)
-        recent = [m for m in app_state["messages"] if m.get("role") in {"user", "assistant"}]
-        messages = [{"role": "system", "content": contract.narrative_prompt}, *recent[-history:]]
-        if on_chunk is not None and hasattr(llm, "stream_chat"):
-            holder: dict = {}
-            llm.stream_chat(messages, on_chunk=on_chunk,
-                            on_done=lambda full: holder.setdefault("text", full),
-                            max_tokens=max_tokens)
-            raw = holder.get("text", "")
-        else:
-            raw = llm.chat(messages, max_tokens=max_tokens) or ""
-        contract.mark_llm_output(raw)
+        agent, state = self.narrator_agent, self.state_manager
+        character = str((app_state.get("character") or {}).get("nombre") or "")
 
-        agent = self.narrator_agent
-        proposal = agent.extract_narrative_proposal(raw)
-        mutations = [] if proposal and proposal.get("character_changes") else (
-            agent.extract_state_mutations(raw))
-        composed = self.compose_postprocessing_proposal(
-            narrative_proposal=proposal, mutations=mutations,
-            new_entities=agent.extract_new_entities(raw), include_entities=True,
-        )
+        def redact(text: str) -> tuple[str, list[str]]:
+            return secrets.redact_leaks(text, state, character=character)
+
+        app_state["messages"].append({"role": "user", "content": player_text})
+        event_type, intensity = detect_event_type(player_text)
+        app_state["ultimo_evento"] = event_type
+        if self.orchestrator.classify_intent(
+            player_text, self.orchestrator.get_active_system(app_state)
+        ).advances_fiction:
+            self.record_event(event_type, intensity)
+        contract = self.prepare_turn(app_state)
+        dice_rolled = bool(app_state.get("resolucion_mecanica"))
+
+        memory = self._memory(app_state)
+        prompt = contract.narrative_prompt
+        if summary := memory.get_summary_text():
+            prompt += ("\n\nMEMORIA DE LA SESIÓN (turnos anteriores ya resumidos; el "
+                       f"historial reciente llega como mensajes):\n{summary}")
+        dialogue = memory.get_unsummarized_messages(app_state["messages"])
+        request = [{"role": "system", "content": prompt}, *dialogue]
+        contract.advance("llm")
+        raw = self._ask(llm, request, max_tokens, on_chunk and StreamFilter(
+            agent.strip_system_tags, lambda text: redact(text)[0], on_chunk))
+        contract.mark_llm_output(raw)
+        if not agent.strip_system_tags(raw):
+            raise TurnFailed("el modelo no narró nada")
+
+        composed = {}
+        if contract.advances_fiction:
+            proposal = agent.extract_narrative_proposal(raw)
+            composed = self.compose_postprocessing_proposal(
+                narrative_proposal=proposal, mutations=agent.extract_state_mutations(raw),
+                new_entities=agent.extract_new_entities(raw), include_entities=True,
+            )
         proposal_result = None
         if composed:
             proposal_result = self.apply_proposal_with_fallback(composed, app_state=app_state)
             contract.record_proposal_result(proposal_result)
+
         _, echoed = agent.strip_context_echo(raw)
         if echoed:
             contract.record_error("context_echo")
-        text = agent.strip_system_tags(raw)
-        leaks = secrets.find_leaks(text, self.state_manager)
+        # Después de aplicar: una pista descubierta en este turno ya no es fuga.
+        text, leaks = redact(agent.strip_system_tags(raw))
         if leaks:
             contract.record_error(f"knowledge_leak:{','.join(leaks)}")
+        if not text:
+            text = self._rewrite_without_secrets(llm, request, leaks, max_tokens, redact)
+        if contract.advances_fiction and dice_first_guard.check(player_text, text, dice_rolled):
+            contract.record_error("dice_first")
         app_state["messages"].append({"role": "assistant", "content": text})
+        contract.final_output = text
         contract.state_delta["latency_ms"] = round((perf_counter() - started) * 1000, 1)
-        persisted = self.persist_turn(contract)
         return {
             "text": text,
+            "error": "",
             "intent": contract.intent,
             "proposal": composed or None,
             "proposal_result": proposal_result,
             "leaks": leaks,
             "context_echo": echoed,
-            "contract": persisted,
+            "suggested_roll": agent.extract_dice_suggestion(text),
+            "contract": self.persist_turn(contract),
         }
+
+    @staticmethod
+    def _ask(llm, messages: list[dict], max_tokens: int, on_chunk=None) -> str:
+        """Llama al modelo; cualquier forma de error termina en ``TurnFailed``."""
+        try:
+            if on_chunk is not None and hasattr(llm, "stream_chat"):
+                holder: dict = {}
+                llm.stream_chat(messages, on_chunk=on_chunk,
+                                on_done=lambda full: holder.setdefault("text", full),
+                                max_tokens=max_tokens)
+                raw = holder.get("text", "")
+            else:
+                raw = llm.chat(messages, max_tokens=max_tokens)
+        except Exception as exc:
+            logger.error("El modelo falló: %s", exc, exc_info=True)
+            raise TurnFailed(str(exc)) from exc
+        if is_llm_error(raw):
+            raise TurnFailed((raw or "").strip() or "respuesta vacía del modelo")
+        return raw
+
+    def _rewrite_without_secrets(self, llm, request, leaks, max_tokens, redact) -> str:
+        """Toda la respuesta delataba un secreto: se pide una versión sin él."""
+        bucket = self.state_manager.data.get("secretos", {})
+        topics = "; ".join(str(bucket.get(s, {}).get("tema", "")) for s in leaks)
+        retry = [*request, {"role": "system", "content": (
+            "Tu respuesta revelaba algo que el personaje todavía no sabe. Narrá de nuevo este "
+            f"turno sin afirmar ni insinuar la respuesta a: {topics}.")}]
+        try:
+            text, _ = redact(self.narrator_agent.strip_system_tags(self._ask(llm, retry, max_tokens)))
+        except TurnFailed as exc:
+            logger.warning("No se pudo reescribir el turno con fuga: %s", exc)
+            text = ""
+        return text or "Algo no termina de cerrar, pero todavía no sabés qué. ¿Qué hacés?"
+
+    # ── Memoria y sesión ──────────────────────────────────────
+    @staticmethod
+    def _memory(app_state: dict) -> MemoryManager:
+        memory = MemoryManager()
+        memory.from_dict(app_state.get("memoria_episodica") or {})
+        return memory
+
+    def consolidate_memory(self, app_state: dict, llm) -> bool:
+        """Tareas lentas de fin de turno: resumir lo viejo e indexar notas nuevas."""
+        try:
+            self.orchestrator.retriever.index_new_files()
+        except Exception as exc:
+            logger.error("No se pudieron indexar las notas nuevas: %s", exc, exc_info=True)
+        memory = self._memory(app_state)
+        if not memory.pending_batch(app_state.get("messages", [])):
+            return False
+        done = memory.summarize_batch(app_state["messages"], llm)
+        app_state["memoria_episodica"] = memory.to_dict()
+        return done
+
+    def start_session(self, system_name: str = "") -> int:
+        """Empieza una sesión de juego: el mundo avanza y se abre el log del vault."""
+        state = self.state_manager
+        state.start_session()
+        self.reset_session_pacing()
+        if self.live_vault_updates:
+            meta = state.data["meta"]
+            self.orchestrator.vault_writer.start_session(
+                state.get_session_number(), system_name or meta.get("sistema", ""),
+                meta.get("campana", ""),
+            )
+        return state.get_session_number()
+
+    def _write_vault_log(self, player_text: str, text: str) -> None:
+        if self.live_vault_updates:
+            self.orchestrator.vault_writer.on_narrator_response_safe(
+                player_text, text, session_number=self.state_manager.get_session_number(),
+                is_important=self.narrator_agent.is_important_event(text),
+            )
 
     # ── Consultas y servicios para la UI ──────────────────────
     # La UI no debe tocar orchestrator.state/retriever/builder directamente:

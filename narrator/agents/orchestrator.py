@@ -3,6 +3,8 @@ Orchestrator — coordina agentes y construye el contexto correcto para cada lla
 Es Python puro: no hace llamadas al LLM, solo decide QUÉ contexto armar y QUIÉN habla.
 """
 
+from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
@@ -29,8 +31,11 @@ from narrator.core.theory_engine import (
 )
 from narrator.core.turn_contract import TurnContract
 from narrator.core.vault_writer import VaultWriter
+from narrator.core.visibility import is_llm_visible
 from narrator.logger import logger
 
+# Palabras de documentos recuperados por turno (el estado va aparte).
+CONTEXT_WORDS = 700
 _THEORY_ENGINE_PATH = Path(__file__).parent.parent / "core" / "theory_engine"
 
 
@@ -67,9 +72,6 @@ class Orchestrator:
             vault_path=Path(vault_path),
         )
         self._investigation_quiet_turns: int = 0
-        # Fronts reactivos (C3): frente cuyo reloj se llenó en vivo y debe
-        # interrumpir la escena en el próximo turno del narrador.
-        self._pending_interruption: str = ""
         self.knowledge_router = KnowledgeRouter(self.retriever)
         self._last_retrieved_context = ""
         self._last_retrieval_metrics: dict = {}
@@ -95,6 +97,35 @@ class Orchestrator:
         except Exception as e:
             logger.error("Config ilegible en %s: %s", path, e, exc_info=True)
             return {}
+
+    # ── Transacción de turno ──────────────────────────────────
+    @property
+    def _pending_interruption(self) -> str:
+        """Frente cuyo reloj se llenó en vivo y debe interrumpir la escena.
+        Vive en el estado: sobrevive a un reinicio y a un turno fallido."""
+        return str(self.state.data.get("meta", {}).get("interrupcion_pendiente") or "")
+
+    @_pending_interruption.setter
+    def _pending_interruption(self, nombre: str) -> None:
+        self.state.data.setdefault("meta", {})["interrupcion_pendiente"] = nombre
+
+    @contextmanager
+    def turn_transaction(self):
+        """Preparar un turno consume cosas (consecuencias, evento forzoso, ritmo).
+        Si el bloque lanza, todo vuelve a como estaba; si termina, se guarda una vez."""
+        snapshot = deepcopy(self.state.data)
+        pacing = deepcopy(self.pacing_agent.__dict__)
+        quiet_turns = self._investigation_quiet_turns
+        self.state.begin_batch()
+        try:
+            yield
+        except BaseException:
+            self.state.data = snapshot
+            self.state.rollback_batch()
+            self.pacing_agent.__dict__.update(pacing)
+            self._investigation_quiet_turns = quiet_turns
+            raise
+        self.state.end_batch()
 
     # ── Theory engine ─────────────────────────────────────────
     def get_world_status_text(self) -> str:
@@ -219,14 +250,10 @@ class Orchestrator:
     def _get_known_entity_names(self) -> "list[str]":
         """Nombres de entidades que el retrieval puede exponer por mención."""
         names = []
-        restricted = {"secret", "private", "dm", "hidden", "oculto", "secreto", "privado"}
         for tipo in ("npc", "locacion"):
             for item in self.retriever.get_by_type(tipo, max_files=50):
                 meta = item.get("meta", {}) or {}
-                if meta.get("llm_visible") is False:
-                    continue
-                visibility = str(meta.get("visibility", meta.get("visibilidad", ""))).strip().lower()
-                if visibility in restricted:
+                if not is_llm_visible(meta):
                     continue
                 nombre = meta.get("nombre")
                 if nombre:
@@ -242,7 +269,10 @@ class Orchestrator:
             or character.get("personaje")
             or ""
         )
-        base = self.state.get_turn_context_text()
+        base = self.state.get_turn_context_text(for_prompt=True)
+        facts = self.state.get_narrated_facts_text()
+        if facts:
+            base += f"\nHechos establecidos en la ficción: {facts}"
         knowledge = self.knowledge_visibility.narrator_view(
             character=str(character_name),
             include_player=True,
@@ -256,7 +286,7 @@ class Orchestrator:
         if location:
             scene_entities.append(location)
         secrets_text = secrets.narrator_section(
-            self.state, scene_entities=scene_entities,
+            self.state, scene_entities=scene_entities, character=str(character_name),
         )
         parts = [base]
         if knowledge:
@@ -267,7 +297,10 @@ class Orchestrator:
             parts.append("GRAFO SOCIAL RELEVANTE:\n" + relation_graph)
         return "\n".join(parts)
 
-    def build_narrator_context(self, app_state: dict) -> str:
+    def build_narrator_context(self, app_state: dict, *, advance: bool = True,
+                               turn_need: str = "") -> str:
+        """System prompt del narrador. Con ``advance=False`` (consulta fuera de la
+        ficción) no mueve ritmo, escenas ni eventos pendientes."""
         system_slug = self.get_active_system(app_state)
         last_user_msg = self._get_last_user_message(app_state)
         # Lorebook (Fase 5): reglas del sistema activo indexadas por keyword,
@@ -286,8 +319,7 @@ class Orchestrator:
             brain_query,
             system_pack,
             manual_text=manual_text,
-            state_context=self._get_narrative_state_context(app_state),
-            max_words=700,
+            max_words=CONTEXT_WORDS,
         )
         self._last_retrieval_metrics = retrieval_metrics.to_dict()
         brain_ctx = ""
@@ -300,14 +332,10 @@ class Orchestrator:
             mentioned = mention_detector.detect_mentions(
                 last_user_msg, self._get_known_entity_names()
             )
-            if mentioned:
-                visible_mentions = self.knowledge_router.retrieve_visible_campaign_fragments(
-                    mentioned[0], limit=1
-                )
-                if visible_mentions:
-                    extra_ctx = visible_mentions[0].text
-                    if extra_ctx and extra_ctx not in vault_ctx:
-                        vault_ctx = f"{vault_ctx}\n---\n[CAMPAIGN | mención explícita]\n{extra_ctx}"
+            for name in mentioned[:3]:
+                for fragment in self.knowledge_router.retrieve_visible_campaign_fragments(name, limit=1):
+                    if fragment.text and fragment.text not in vault_ctx:
+                        vault_ctx = f"{vault_ctx}\n---\n{fragment.render()}".strip()
 
         # Lorebook (Fase 5): reglas puntuales del System Pack disparadas por
         # keyword. Es texto explícito del pack, así que entra como capa system.
@@ -319,28 +347,27 @@ class Orchestrator:
                 vault_ctx = f"{vault_ctx}\n---\n[SYSTEM | lorebook]\n{lore_text}".strip()
 
 
-        active_npcs = self.retriever.get_active_npcs_summary(max_npcs=6)
-        active_fronts = self.retriever.get_active_fronts_summary()
-        clocks = self.state.get_clocks_summary()
-
-        pacing_result = self.pacing_agent.tick()
-        move_ctx = self._build_move_context(app_state, active_fronts, active_npcs)
-        master_move = self.master_moves.select_move(move_ctx)
-        world_status = self.get_world_status_text()
-        investigation_hint = self.get_investigation_hint(app_state)
-
-        # Escenas (C2): evaluar desbloqueos/jugadas de forma determinística
-        scene_events = self.scenes.evaluate(
-            player_text=last_user_msg,
-            narrator_text=self._get_last_assistant_message(app_state),
+        active_npcs = self.retriever.get_active_npcs_summary(
+            max_npcs=6, present=self.state.data["escena_actual"].get("npcs_presentes"),
         )
-        scenes_info = self.scenes.get_prompt_section(scene_events["desbloqueadas"])
-
-        # Fronts reactivos (C3): interrupción forzosa de un reloj llenado en vivo
-        forced_event = ""
-        if self._pending_interruption:
+        active_fronts = self.retriever.get_active_fronts_summary()
+        world_status = self.get_world_status_text()
+        pacing, master_move, investigation_hint, forced_event, unlocked = "", None, "", "", []
+        if advance:
+            pacing = self.pacing_agent.tick()["instruction"]
+            move_ctx = self._build_move_context(app_state, active_fronts, active_npcs)
+            master_move = self.master_moves.select_move(move_ctx)
+            investigation_hint = self.get_investigation_hint(app_state)
+            # Escenas (C2): evaluar desbloqueos/jugadas de forma determinística
+            unlocked = self.scenes.evaluate(
+                player_text=last_user_msg,
+                narrator_text=self._get_last_assistant_message(app_state),
+            )["desbloqueadas"]
+            # Fronts reactivos (C3): interrupción forzosa de un reloj llenado en vivo
             forced_event = self._pending_interruption
-            self._pending_interruption = ""
+            if forced_event:
+                self._pending_interruption = ""
+        scenes_info = self.scenes.get_prompt_section(unlocked)
 
         return self.builder.build_narrator_prompt(
             system_slug=system_slug,
@@ -348,11 +375,9 @@ class Orchestrator:
             brain_context=brain_ctx,
             character=app_state.get("character") or None,
             last_session=self.state.get_last_session_summary(),
-            scene_location=self.state.get_location() or "",
             active_npcs=active_npcs,
             active_fronts=active_fronts,
-            clocks_summary=clocks,
-            pacing_instruction=pacing_result["instruction"],
+            pacing_instruction=pacing,
             master_move=master_move,
             world_status=world_status,
             investigation_hint=investigation_hint,
@@ -360,6 +385,7 @@ class Orchestrator:
             scenes_info=scenes_info,
             forced_event=forced_event,
             combat_status=self.state.get_combat_status_text(),
+            turn_need=turn_need,
             state_context=self._get_narrative_state_context(app_state),
         )
 
@@ -382,8 +408,12 @@ class Orchestrator:
         self,
         proposal: dict,
         app_state: dict | None = None,
+        *,
+        partial: bool = False,
     ) -> dict:
-        """Punto único para futuras propuestas estructuradas del LLM."""
+        """Con ``partial`` aplica los ítems válidos aunque otros se rechacen.
+
+        Punto único para futuras propuestas estructuradas del LLM."""
         character = app_state.get("character") if app_state else None
         system_slug = self.get_active_system(app_state or {})
         try:
@@ -409,12 +439,21 @@ class Orchestrator:
             self.proposal_executor.configure_system_rules(pack.continuity_rules, pack.slug)
         except Exception as exc:
             logger.warning("No se pudo configurar el contrato del System Pack: %s", exc)
-        result = self.proposal_executor.execute(proposal, character=character)
-        return {
+        executor = self.proposal_executor
+        result = executor.execute(proposal, character=character)
+        payload = {
             "applied": result.applied,
             "changes": result.changes,
             "validation": result.report.to_dict(),
         }
+        if partial and not result.applied and not result.rolled_back:
+            accepted, rejected = executor.salvage(proposal)
+            payload["rejected"] = rejected
+            if accepted:
+                retry = executor.execute(accepted, character=character)
+                payload.update(applied=retry.applied, changes=retry.changes,
+                               validation=retry.report.to_dict())
+        return payload
 
     def apply_world_advances(self, advances: list[dict]) -> list[str]:
         """Aplica avances de mundo en el límite de servicio, no desde la UI."""
@@ -468,11 +507,18 @@ class Orchestrator:
         """
         system_slug = self.get_active_system(app_state)
         input_text = self._get_last_user_message(app_state)
+        intent = self.classify_intent(input_text, system_slug)
+        # Una consulta de reglas o fuera de rol no mueve el reloj de la ficción.
+        advances = intent.advances_fiction
+        if advances:
+            self.state.increment_turn()
         # La cascada se alimenta con los hechos registrados desde el último turno
         # (eventos de propuestas, avances de mundo, relaciones, secretos).
-        new_events = self.state.pending_causal_events()
-        causal_result = self.evaluate_causality(" | ".join(new_events), next_turn=True)
-        self.state.mark_causal_events_consumed()
+        causal_result: dict = {}
+        if advances:
+            new_events = self.state.pending_causal_events()
+            causal_result = self.evaluate_causality(" | ".join(new_events), next_turn=True)
+            self.state.mark_causal_events_consumed()
         contract = TurnContract(
             input_text=input_text,
             system_slug=system_slug,
@@ -481,7 +527,7 @@ class Orchestrator:
         contract.advance("interpretation")
         contract.interpretation = input_text.strip()
         contract.advance("intent")
-        intent = self.classify_intent(input_text, system_slug)
+        contract.advances_fiction = advances
         contract.intent = intent.kind
         contract.intent_details = intent.to_dict()
         contract.provenance.append(f"interpretación: {intent.reason}")
@@ -518,7 +564,10 @@ class Orchestrator:
             contract.rule_need = "sin resolución mecánica explícita"
 
         contract.advance("retrieval")
-        prompt = self.build_narrator_context(app_state)
+        prompt = self.build_narrator_context(
+            app_state, advance=advances,
+            turn_need=contract.rule_need if intent.needs_roll or not advances else "",
+        )
         contract.retrieved_context = self._last_retrieved_context
         contract.retrieval_metrics = dict(self._last_retrieval_metrics)
         contract.state_snapshot = self.state.get_turn_context_text()
@@ -534,7 +583,7 @@ class Orchestrator:
             }
 
         contract.advance("state_update")
-        contract.state_delta = dict(app_state.get("turn_state_delta") or {})
+        contract.state_delta.update(app_state.get("turn_state_delta") or {})
         contract.advance("context_selection")
         contract.advance("narrative_prompt")
         contract.narrative_prompt = prompt
