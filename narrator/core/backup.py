@@ -11,7 +11,7 @@ from pathlib import Path
 
 from narrator.logger import logger
 
-DEFAULT_ITEMS = ("estado_campana.yaml", "vault", "data/web", "config/local.yaml")
+DEFAULT_ITEMS = ("estado_campana.yaml", "estado_campana.ficha.json", "vault", "campanas", "data/web", "config/local.yaml")
 
 
 def crear_respaldo(root: str | Path, dest: str | Path = "backups", *,

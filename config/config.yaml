@@ -33,7 +33,11 @@ llm:
 preferencias:
   path: "data/preferencias.json"
 
-# Configuración del vault
+# Una carpeta por campaña (estado, vault, ficha y manuales)
+campanas:
+  path: "campanas"
+
+# Vault y estado de la partida "principal": la que existía antes de campanas/
 vault:
   path: "vault"
   template_path: "data/vault_template"

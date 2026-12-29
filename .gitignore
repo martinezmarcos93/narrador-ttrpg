@@ -10,6 +10,9 @@ vault/
 config/local.yaml
 data/preferencias.json
 
+# Partidas (una carpeta por campaña)
+/campanas/
+
 # Estado de campaña (datos de partida en curso)
 estado_campana.yaml
 
