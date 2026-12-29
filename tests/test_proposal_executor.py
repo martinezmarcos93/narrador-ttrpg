@@ -247,3 +247,15 @@ def test_executor_uses_public_batch_api_for_nested_transaction(tmp_path):
     assert state.get_known_fact("inside") is True
     state.end_batch()
     assert state.path.exists()
+
+
+def test_mudarse_a_un_lugar_no_declarado_lo_registra(tmp_path):
+    state = StateManager(str(tmp_path / "estado.yaml"))
+    executor = ProposalExecutor(state)
+    state.set_location("Puerto")
+    raw = {"scene_changes": {"locacion": "Terraza del faro"}, "events": ["Sube al faro"]}
+    assert not executor.execute(raw).applied
+    accepted, rejected = executor.salvage(raw)
+    assert rejected == [] and accepted["locations"] == [{"nombre": "Terraza del faro"}]
+    assert executor.execute(accepted).applied
+    assert state.get_location() == "Terraza del faro"

@@ -22,6 +22,7 @@ NARRATIVE_PRINCIPLES = """PRINCIPIOS NARRATIVOS:
 - Si se pide tirada de dados: indicá qué habilidad aplica y qué dados lanzar."""
 
 DICE_RESOLUTION_RULES = """RESOLUCIÓN DE TIRADAS:
+- Al pedir una tirada escribí siempre la cantidad y el tipo de dado juntos, por ejemplo "5D10" o "1D20" (nunca "5 dados").
 - Éxito total: la acción sale, narrá con riqueza cinématica.
 - Éxito parcial (PbtA 7-9): ofrecé una elección difícil.
 - Fallo: complicación interesante, la historia avanza igual."""
@@ -29,20 +30,20 @@ DICE_RESOLUTION_RULES = """RESOLUCIÓN DE TIRADAS:
 NARRATIVE_PROPOSAL_RULES = """MEMORIA DEL SISTEMA (bloque técnico, invisible para el jugador):
 Escribí primero la narración. Si en este turno cambió algo que deba recordarse, cerrá con UN bloque así, con las claves que hagan falta y sin las vacías:
 ```json-proposal
-{"facts": {"puerta_cripta": "abierta"},
- "events": ["El grupo entró a la cripta"],
- "npcs": [{"nombre": "Ilse", "rol": "guardiana de la cripta", "amenaza": "media"}],
- "npc_presence": {"Ilse": true},
- "locations": [{"nombre": "Cripta norte", "descripcion": "Nichos inundados"}],
- "scene_changes": {"locacion": "Cripta norte"},
+{"facts": {"<hecho>": "<valor>"},
+ "events": ["<qué ocurrió>"],
+ "npcs": [{"nombre": "<nombre>", "rol": "<una línea>", "amenaza": "baja|media|alta"}],
+ "npc_presence": {"<NPC>": true},
+ "locations": [{"nombre": "<nombre>", "descripcion": "<una línea>"}],
+ "scene_changes": {"locacion": "<nombre>"},
  "clock_changes": [{"name": "<reloj existente>", "delta": 1}],
- "relations": [{"source": "Ilse", "target": "<personaje>", "relation": "desconfía", "strength": -20}],
+ "relations": [{"source": "<NPC>", "target": "<personaje>", "relation": "<vínculo>", "strength": -20}],
  "discoveries": [{"secret": "<id de SECRETOS EN JUEGO>"}],
- "character_changes": [{"field": "<campo que figura en la hoja>", "delta": -1, "reason": "motivo"}],
- "consequences": [{"text": "La guardia vuelve", "trigger": "suena la alarma"}]}
+ "character_changes": [{"field": "<campo que figura en la hoja>", "delta": -1, "reason": "<motivo>"}],
+ "consequences": [{"text": "<qué pasará>", "trigger": "<qué lo dispara>"}]}
 ```
-- Los valores son ejemplos: registrá solo lo que ocurrió en tu narración o en la resolución del sistema, nunca intenciones futuras.
-- npcs y locations: solo los que aparecen por primera vez.
+- Reemplazá todo lo que está entre <>. Registrá solo lo que ocurrió en tu narración o en la resolución del sistema, nunca intenciones futuras.
+- npcs y locations: solo los que aparecen por primera vez. Si el personaje llega a un lugar nuevo, va en locations y en scene_changes.
 - character_changes: solo campos que ya existen en la hoja del personaje; usá "value" en vez de "delta" si no es numérico.
 - discoveries: una entrada por pista, solo si la narración se la mostró al personaje.
 - No menciones este bloque en la narración."""

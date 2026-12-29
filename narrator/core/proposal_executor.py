@@ -184,6 +184,12 @@ class ProposalExecutor:
                 else:
                     candidate = part
                 reasons = self.check({**accepted, key: candidate})
+                if reasons and key == "scene_changes" and isinstance(part, dict) and part.get("locacion"):
+                    # La narración ya llevó al personaje a un lugar que el modelo
+                    # olvidó declarar: se registra, o la escena quedaría en el anterior.
+                    places = [*accepted.get("locations", []), {"nombre": str(part["locacion"])}]
+                    if not self.check({**accepted, "locations": places, key: candidate}):
+                        accepted["locations"], reasons = places, []
                 if reasons:
                     rejected.append({"key": key, "item": part, "reasons": reasons})
                 else:
