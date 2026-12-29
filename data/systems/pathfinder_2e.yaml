@@ -176,6 +176,7 @@ knowledge:
 # --- Resolución mecánica (Rule Arbiter) ---
 resolution:
   mecanica: "d20_vs_dc"
+  grados: diez   # éxito/fallo crítico por diferencia de 10; 20 y 1 naturales mueven un grado
   dificultades: {facil: 10, normal: 15, dificil: 20}
   dificultad_default: "normal"
   keywords_dificultad:

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 from narrator.core.entity_registry import fold_name
 
@@ -54,23 +54,48 @@ _ACTION = ("quiero", "intento", "voy a", "entro", "salgo", "camino", "abro", "ci
 _QUESTION_RE = re.compile(r"[¿?]")
 
 
-def _contains(text: str, needles) -> list[str]:
+# "atacar" también debe reconocer "atacarlo", "persuadirla", "mentirle".
+_ENCLITIC = r"(?:(?:me|te|se|nos)?(?:lo|la|le|los|las|les)?)?"
+_NEGATED = re.compile(r"(?<![a-z0-9])(?:no|ni|sin)(?: (?:me|te|se|lo|la|le|los|las|les|nos))* $")
+
+
+def contains_terms(text: str, needles) -> list[str]:
+    """Términos de ``needles`` presentes como palabra completa y sin negar.
+
+    ``text`` ya viene normalizado con ``fold_name``. Única regla de coincidencia
+    de acciones del motor: la usan la intención, el árbitro y los eventos.
+    """
     hits = []
     for needle in needles:
         n = fold_name(needle)
-        if n and re.search(r"(?<![a-z0-9])" + re.escape(n) + r"(?![a-z0-9])", text):
-            hits.append(needle)
+        if not n:
+            continue
+        suffix = _ENCLITIC if n.endswith("r") else ""
+        for match in re.finditer(r"(?<![a-z0-9])" + re.escape(n) + suffix + r"(?![a-z0-9])", text):
+            if not _NEGATED.search(text[:match.start()]):
+                hits.append(needle)
+                break
     return hits
+
+
+_contains = contains_terms
 
 
 @dataclass
 class IntentResult:
+    # Consultas al director: se responden sin mover el reloj de la ficción.
+    NON_FICTION: ClassVar[frozenset] = frozenset({"out_of_character", "rules_question", "recall"})
+
     kind: str
     reason: str
     needs_roll: bool = False
     categories: list[str] = field(default_factory=list)
     matched: list[str] = field(default_factory=list)
     action: dict[str, Any] | None = None
+
+    @property
+    def advances_fiction(self) -> bool:
+        return self.kind not in self.NON_FICTION
 
     def to_dict(self) -> dict[str, Any]:
         return {

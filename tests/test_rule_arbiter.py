@@ -69,11 +69,66 @@ def test_dnd_dificultad_por_keyword():
     assert r["veredicto"] == "ÉXITO"
 
 
-def test_dnd_modificador_directo():
-    # Valores -5..5 se interpretan como modificador, no como score
-    char = {"atributos": {"fuerza": 3}}
-    r = _arbiter().resolve("ataco", char, "dnd_5e", rolls=[13], sides=20)
-    assert "= 16" in r["detalle"]            # 13+3
+def test_dnd_puntaje_bajo_penaliza():
+    # Un puntaje de 3 es -4: antes se leía como modificador +3 (y 5 rendía más que 16).
+    for score, total in ((3, "= 9"), (8, "= 12"), (16, "= 16")):
+        r = _arbiter().resolve("ataco", {"fuerza": score}, "dnd_5e", rolls=[13], sides=20)
+        assert total in r["detalle"], (score, r["detalle"])
+
+
+def test_modificador_directo_si_el_sistema_lo_declara():
+    arb = _arbiter()
+    pack = {**arb.builder.load_system("dnd_5e")}
+    pack["resolution"] = {**pack["resolution"], "valor_atributo": "modificador"}
+    arb.builder._cache["dnd_5e"] = pack
+    assert "= 16" in arb.resolve("ataco", {"fuerza": 3}, "dnd_5e", rolls=[13], sides=20)["detalle"]
+
+
+def test_accion_por_palabra_completa_y_sin_negacion():
+    arb = _arbiter()
+
+    def accion(texto, **kw):
+        return arb.resolve(texto, dict(V20_CHAR), "vtm_v20", rolls=[7], sides=10, **kw)["accion"]
+
+    assert accion("Entro en combate y disparo") == "Destreza + Armas de Fuego"  # no "bate"
+    assert accion("No fuerzo nada, me escondo") == "Destreza + Sigilo"
+    assert accion("Quiero persuadirlo... intento intimidarla") == "Manipulación + Intimidación"
+
+
+def test_el_contexto_solo_completa_lo_que_la_accion_no_dice():
+    arb = _arbiter()
+    pedido = "Tirá Destreza + Sigilo, dificultad 8"
+
+    def tira(texto):
+        return arb.resolve(texto, dict(V20_CHAR), "vtm_v20", rolls=[7], sides=10, context=(pedido,))
+
+    assert tira("El resultado de mi tirada")["accion"] == "Destreza + Sigilo"
+    propio = tira("Disparo al guardia")
+    assert propio["accion"] == "Destreza + Armas de Fuego" and propio["dificultad"] == 8
+
+
+def test_coc_critico_y_pifia_absolutos():
+    def tira(valor, dado, texto="busco pistas"):
+        return _arbiter().resolve(texto, {"descubrir": valor}, "coc_7e", rolls=[dado],
+                                  sides=100)["veredicto"]
+
+    assert tira(60, 100) == tira(100, 100) == "PIFIA"
+    assert tira(40, 1) == "ÉXITO CRÍTICO"
+    assert tira(60, 97) == "FALLO" and tira(40, 97) == "PIFIA"
+    assert tira(60, 97, "es difícil: busco pistas") == "PIFIA"  # umbral 30
+
+
+def test_pf2e_grados_por_diferencia_de_diez():
+    def tira(dado, texto="ataco, CD 15", fuerza=18):
+        return _arbiter().resolve(texto, {"fuerza": fuerza}, "pathfinder_2e", rolls=[dado],
+                                  sides=20)["veredicto"]
+
+    assert tira(11) == "ÉXITO" and tira(10) == "FALLO"
+    assert tira(19, "ataco, CD 13") == "ÉXITO CRÍTICO"
+    assert tira(2, "ataco, CD 16") == "FALLO CRÍTICO"
+    # El 20 sube un grado, no garantiza el crítico; el 1 baja uno.
+    assert tira(20, "ataco, CD 30") == "ÉXITO"
+    assert tira(1, "ataco, CD 5") == "FALLO"
 
 
 # ── VtM V20: pool de d10, éxitos netos ────────────────────────

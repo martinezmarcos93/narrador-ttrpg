@@ -132,7 +132,7 @@ character_sheet_schema:
         - {key: mitos,            label: Conocimiento Mitos, type: int}
     - name: "Habilidades"
       fields:
-        - {key: habilidades,      label: Habilidades clave,  type: list}
+        - {key: habilidades,      label: Habilidades clave,  type: map}
   conditional_sections:
     detective:
       - name: "Especialidad"

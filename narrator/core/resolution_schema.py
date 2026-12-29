@@ -57,6 +57,10 @@ def _validate_dificultades_comunes(res: dict, path: str) -> None:
             f"dificultades ({list(res['dificultades'])})"
         )
 
+    if res.get("valor_atributo", "puntaje") not in ("puntaje", "modificador"):
+        raise ResolutionSchemaError(f"{path}.valor_atributo: esperado 'puntaje' o 'modificador'")
+    if res.get("grados", "diez") != "diez":
+        raise ResolutionSchemaError(f"{path}.grados: único valor soportado 'diez'")
     _require(res, "atributo_default", str, path)
     _require(res, "acciones", list, path)
     _validate_acciones(res["acciones"], path)

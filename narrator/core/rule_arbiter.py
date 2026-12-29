@@ -19,6 +19,7 @@ import re
 
 from narrator.core import character_sheet
 from narrator.core.entity_registry import fold_name
+from narrator.core.intent_classifier import contains_terms
 from narrator.logger import logger
 
 # Bandas compatibles con MasterMoveEngine ('10+' / '7-9' / '6-')
@@ -54,9 +55,9 @@ def _buscar_valor(data, key: str):
     """Busca ``key`` (case-insensitive) en un dict anidado; devuelve int o None."""
     if not isinstance(data, dict) or not key:
         return None
-    key = key.lower()
+    key = fold_name(key)  # "Armas de Fuego" y armas_de_fuego son el mismo rasgo
     for k, v in data.items():
-        if str(k).lower() == key:
+        if fold_name(k) == key:
             try:
                 return int(v)
             except (TypeError, ValueError):
@@ -78,11 +79,14 @@ class RuleArbiter:
 
     # ── API principal ─────────────────────────────────────────
     def resolve(self, action_text: str, character: dict, system_slug: str,
-                rolls: "list[int]", sides: int) -> "dict | None":
+                rolls: "list[int]", sides: int, context: "tuple[str, ...]" = ()) -> "dict | None":
         """Devuelve {"veredicto", "detalle", "banda"} o None si no aplica.
 
         None significa "sin resolución mecánica": el pipeline sigue con la
         heurística previa (banda por ratio), nunca se corta el flujo.
+
+        ``context`` son textos previos (acción anterior, pedido del narrador) que
+        solo se consultan si ``action_text`` no nombra ninguna acción.
         """
         try:
             if not rolls or not isinstance(sides, int) or sides <= 0:
@@ -94,6 +98,7 @@ class RuleArbiter:
             res = system.get("resolution") or {}
             if not res:
                 return None
+            action_text = self._con_contexto(action_text, context, res)
             mecanica = res.get("mecanica", "ratio")
             expected_sides = _MECHANIC_SIDES.get(mecanica)
             expected_count = 1 if mecanica in {"d20_vs_dc", "percentil"} else None
@@ -150,10 +155,28 @@ class RuleArbiter:
 
     # ── Selección de acción y dificultad ──────────────────────
     @staticmethod
+    def _con_contexto(action_text: str, context, res: dict) -> str:
+        """Completa la acción con el contexto solo en lo que ella no declara."""
+        texts = [str(action_text or ""), *(str(c or "") for c in context)]
+
+        def names_action(text: str) -> bool:
+            folded = fold_name(text)
+            return any(contains_terms(folded, a.get("keywords", [])) for a in res.get("acciones", []))
+
+        result = texts[0]
+        if not names_action(result):
+            result = "\n".join([result, *[t for t in texts[1:] if names_action(t)][:1]])
+        if not _RE_DIFICULTAD_EXPLICITA.search(result):
+            for text in texts[1:]:
+                if match := _RE_DIFICULTAD_EXPLICITA.search(text):
+                    return f"{result}\n{match.group(0)}"
+        return result
+
+    @staticmethod
     def _elegir_accion(action_text: str, res: dict) -> dict:
         t = fold_name(action_text)
         for accion in res.get("acciones", []):
-            if any(fold_name(kw) in t for kw in accion.get("keywords", [])):
+            if contains_terms(t, accion.get("keywords", [])):
                 return accion
         default = res.get("atributo_default", "")
         return {"atributo": default, "etiqueta": default.replace("_", " ").title() or "Acción"}
@@ -166,7 +189,7 @@ class RuleArbiter:
         if m:
             return int(m.group(1)), "declarada"
         for nivel, kws in (res.get("keywords_dificultad") or {}).items():
-            if nivel in difs and any(kw in t for kw in kws):
+            if nivel in difs and contains_terms(fold_name(t), kws):
                 return difs[nivel], nivel
         default = res.get("dificultad_default", "normal")
         return difs.get(default, 15), default
@@ -189,8 +212,10 @@ class RuleArbiter:
 
         mod, mod_txt = 0, ""
         if score is not None:
-            # Score de atributo (16 → +3) o modificador directo (+2)
-            mod = (score - 10) // 2 if 6 <= score <= 30 else int(score)
+            # Puntaje (16 → +3; también 3 → -4) o, si el sistema o la ficha
+            # traen el modificador ya calculado, el valor tal cual.
+            es_puntaje = res.get("valor_atributo", "puntaje") == "puntaje" and score >= 1
+            mod = (score - 10) // 2 if es_puntaje else int(score)
             mod_txt = f" {mod:+d} ({attr} {score})"
 
         competencias = character.get("competencias") if isinstance(character, dict) else None
@@ -214,7 +239,9 @@ class RuleArbiter:
             natural = rolls[0] if len(rolls) == 1 else None
         total = dado + mod
 
-        if natural == 20 and sides == 20:
+        if res.get("grados") == "diez":
+            veredicto, banda = self._grados_de_diez(total, dc, natural)
+        elif natural == 20 and sides == 20:
             veredicto, banda = "ÉXITO CRÍTICO (20 natural)", _BANDA_EXITO
         elif natural == 1 and sides == 20:
             veredicto, banda = "FALLO CRÍTICO (1 natural)", _BANDA_FALLO
@@ -228,6 +255,20 @@ class RuleArbiter:
         detalle = (f"{accion.get('etiqueta', 'Acción')}{modo}: {dado}{mod_txt} = {total} "
                    f"vs CD {dc} ({dc_label}) → {veredicto}")
         return {"veredicto": veredicto, "detalle": detalle, "banda": banda}
+
+    @staticmethod
+    def _grados_de_diez(total: int, dc: int, natural: "int | None") -> "tuple[str, str]":
+        """Pathfinder 2e: superar o fallar por 10 es crítico; el 20 y el 1
+        naturales suben o bajan UN grado, no deciden solos."""
+        grado = 3 if total >= dc + 10 else 2 if total >= dc else 0 if total <= dc - 10 else 1
+        if natural == 20:
+            grado = min(3, grado + 1)
+        elif natural == 1:
+            grado = max(0, grado - 1)
+        return [
+            ("FALLO CRÍTICO", _BANDA_FALLO), ("FALLO", _BANDA_FALLO),
+            ("ÉXITO", _BANDA_EXITO), ("ÉXITO CRÍTICO", _BANDA_EXITO),
+        ][grado]
 
     def _pool_d10(self, action_text, character, res, rolls, system=None):
         """Mundo de Tinieblas 20 aniversario.
@@ -344,7 +385,11 @@ class RuleArbiter:
         else:
             umbral = max(1, skill // max(1, divisor))
 
-        if tirada >= 96 and skill < 50:
+        # CoC 7e: 01 siempre es crítico y 100 siempre pifia; entre 96 y 99 es
+        # pifia si el umbral a superar (ya con la dificultad) es menor que 50.
+        if tirada == 1:
+            veredicto, banda = "ÉXITO CRÍTICO", _BANDA_EXITO
+        elif tirada == 100 or (tirada >= 96 and umbral < 50):
             veredicto, banda = "PIFIA", _BANDA_FALLO
         elif tirada > umbral:
             veredicto, banda = "FALLO", _BANDA_FALLO
