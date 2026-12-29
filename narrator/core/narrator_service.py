@@ -9,11 +9,13 @@ from __future__ import annotations
 from pathlib import Path
 from time import perf_counter
 
+from narrator import resolve_path
 from narrator.agents.orchestrator import Orchestrator
 from narrator.core import dice_first_guard, secrets
 from narrator.core.event_classifier import detect_event_type
 from narrator.core.llm_client import is_llm_error
 from narrator.core.memory_manager import MemoryManager
+from narrator.core.providers import ModelRouter
 from narrator.core.rule_arbiter import RuleArbiter
 from narrator.core.stream_filter import StreamFilter
 from narrator.logger import logger
@@ -30,6 +32,9 @@ class NarratorService:
         self.orchestrator = Orchestrator(config_path=config_path)
         self.narrator_agent = self.orchestrator.narrator_agent
         self.rule_arbiter = RuleArbiter(builder=self.orchestrator.builder)
+        config = self.orchestrator.config
+        prefs = (config.get("preferencias") or {}).get("path")
+        self.models = ModelRouter(config, resolve_path(prefs) if prefs else None)
 
     @property
     def state_manager(self):

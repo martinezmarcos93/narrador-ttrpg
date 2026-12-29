@@ -17,6 +17,9 @@ from narrator.logger import logger
 
 class Embedder:
     INDEX_FILENAME = ".embeddings.json"
+    # Lo apaga ModelRouter cuando se desactivan los modelos locales: ninguna
+    # instancia vuelve a llamar a Ollama y las búsquedas usan palabras clave.
+    local_enabled = True
 
     def __init__(
         self,
@@ -32,6 +35,8 @@ class Embedder:
     # ── Disponibilidad ────────────────────────────────────────
     def is_available(self) -> bool:
         """Verifica si el modelo de embeddings está disponible en Ollama."""
+        if not Embedder.local_enabled:
+            return False
         if self._available is not None:
             return self._available
         try:

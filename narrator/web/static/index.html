@@ -31,6 +31,16 @@
         </select>
         <button type="submit">Crear sesión</button>
       </form>
+      <h2>Quién narra</h2>
+      <form id="models-form">
+        <label for="backend">Modelos</label>
+        <select id="backend" disabled></select>
+        <div id="local-model-row" hidden>
+          <label for="local-model">Modelo local</label>
+          <select id="local-model"></select>
+        </div>
+        <p id="models-status" class="hint" aria-live="polite"></p>
+      </form>
       <h2>Mundo</h2>
       <button type="button" id="world-btn" disabled>Ver estado del mundo</button>
       <pre id="world" class="world" aria-live="polite"></pre>

@@ -12,7 +12,6 @@ from datetime import datetime
 from pathlib import Path
 
 import dearpygui.dearpygui as dpg
-import requests
 
 from narrator import PROJECT_ROOT, resolve_path
 from narrator.core import character_sheet, derived_stats, dice_first_guard
@@ -22,6 +21,7 @@ from narrator.core.event_classifier import detect_event_type
 from narrator.core.ideas_inbox import IdeasInbox
 from narrator.core.llm_client import LLMClient
 from narrator.core.memory_manager import MemoryManager
+from narrator.core.providers import BACKENDS
 from narrator.core.session_manager import SessionManager
 from narrator.core.sheet_parser import parse_character_sheet
 from narrator.logger import logger
@@ -51,7 +51,6 @@ except Exception as _agent_err:
 # ─────────────────────────────────────────────
 #  CONFIGURACIÓN GLOBAL
 # ─────────────────────────────────────────────
-OLLAMA_URL = "http://localhost:11434"
 APP_TITLE  = "AI NARRATOR"
 
 # Paleta: acero oscuro + azul metalico + plateado
@@ -71,6 +70,39 @@ C_HOVER       = (26,  44,  68,  255)
 C_ACTIVE      = (38,  62,  92,  255)
 C_SUCCESS     = (45,  140, 88,  255)
 C_DICE_BG     = (16,  24,  38,  255)
+
+
+
+# ── Modelos: locales (Ollama) o cascada gratuita de OpenCode ──
+def _narrator_llm():
+    return _narrator_service.models if _narrator_service else LLMClient(model=state["model"])
+
+
+def _opciones_de_modelo() -> list[str]:
+    locales = _narrator_service.models.modelos_locales() if _narrator_service else LLMClient().get_models()
+    return [BACKENDS["opencode"], *locales] if _narrator_service else locales or ["(sin Ollama)"]
+
+
+def _modelo_activo(opciones: list[str]) -> str:
+    models = _narrator_service.models if _narrator_service else None
+    if models and models.backend == "opencode":
+        return BACKENDS["opencode"]
+    return models.model if models else opciones[0]
+
+
+def _elegir_modelo(opcion: str) -> None:
+    if not _narrator_service:
+        state["model"] = opcion
+        return
+    if opcion == BACKENDS["opencode"]:
+        estado = _narrator_service.models.cambiar("opencode")
+        aviso = ("Narra la cascada gratuita de OpenCode; los modelos locales quedan apagados. "
+                 "El texto de la partida sale de esta computadora.")
+    else:
+        estado = _narrator_service.models.cambiar("ollama", opcion)
+        aviso = f"Narra {opcion}, en esta computadora."
+    append_to_chat("system", aviso if estado["disponible"] else f"{aviso} Ahora mismo no hay conexión.")
+
 
 _CHAT_WRAP_W = 820   # actualizado en build_gui con el ancho real
 
@@ -443,7 +475,7 @@ def finish_streaming(full_text: str):
     if _memory.pending_batch(messages_snapshot):
         threading.Thread(
             target=_memory.summarize_batch,
-            args=(messages_snapshot, LLMClient(model=state["model"])),
+            args=(messages_snapshot, _narrator_llm()),
             daemon=True,
         ).start()
 
@@ -619,7 +651,7 @@ def send_message(user_text: str = None):
         contract = _active_turn_contract
         if contract is not None:
             contract.advance("llm")
-        LLMClient(model=state["model"]).stream_chat(messages_to_send, update_streaming_label, finish_streaming)
+        _narrator_llm().stream_chat(messages_to_send, update_streaming_label, finish_streaming)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -1229,7 +1261,7 @@ def run_world_agent():
 
     def run():
         try:
-            llm = LLMClient(model=state["model"])
+            llm = _narrator_llm()
             agent = _narrator_service.create_world_agent(llm)
             result = agent.run(
                 system_slug=state.get("system_slug", "generic"),
@@ -1328,7 +1360,7 @@ def load_sheet_callback(sender, app_data):
             return
         _ui(lambda: _proc_step("Estructurando la planilla con el LLM..."))
         char = parse_character_sheet(
-            text, LLMClient(model=state["model"]),
+            text, _narrator_llm(),
             system_name=state.get("system_name", ""),
         )
         if not char:
@@ -1384,7 +1416,7 @@ def build_vault_callback():
 
     def run():
         try:
-            llm = LLMClient(model=state["model"])
+            llm = _narrator_llm()
             extractor = _narrator_service.create_extractor(llm)
             # Rutas ya resueltas contra PROJECT_ROOT
             vault_path = str(_narrator_service.vault_path)
@@ -1636,13 +1668,10 @@ def build_gui():
             dpg.add_text("AI NARRATOR", color=list(C_GOLD))
             dpg.add_spacer(width=10)
             dpg.add_text("Modelo:", color=list(C_TEXT_DIM))
-            models = LLMClient().get_models()
-            state["models"] = models
-            if not models:
-                models = ["(sin Ollama)"]
-            dpg.add_combo(tag="model_selector", items=models,
-                          default_value=models[0], width=170,
-                          callback=lambda s, a: state.update({"model": a}))
+            opciones = _opciones_de_modelo()
+            dpg.add_combo(tag="model_selector", items=opciones,
+                          default_value=_modelo_activo(opciones), width=230,
+                          callback=lambda s, a: _elegir_modelo(a))
             dpg.add_spacer(width=8)
             dpg.add_text("Manual:", color=list(C_TEXT_DIM))
             dpg.add_text("(ninguno)", tag="manual_status", color=list(C_TEXT_DIM))
@@ -1856,18 +1885,10 @@ def main():
     print("╚══════════════════════════════════╝")
     print()
 
-    try:
-        r = requests.get(f"{OLLAMA_URL}/api/tags", timeout=3)
-        models = [m["name"] for m in r.json().get("models", [])]
-        print(f"✓ Ollama conectado. Modelos: {', '.join(models) if models else 'ninguno'}")
-        if models:
-            state["model"] = models[0]
-    except Exception as e:
-        logger.warning("Ollama no disponible en localhost:11434: %s", e)
-        print("⚠ No se encontró Ollama en localhost:11434")
-        print("  Instalar: https://ollama.com")
-        print("  Luego: ollama pull llama3.2")
-        print()
+    if _narrator_service:
+        estado = _narrator_service.models.estado()
+        marca = "✓" if estado["disponible"] else "⚠ Sin conexión:"
+        print(f"{marca} {BACKENDS[estado['backend']]} — {estado['modelo']}")
 
     if session_manager.load_session(state):
         _memory.from_dict(state.get("memoria_episodica", {}))

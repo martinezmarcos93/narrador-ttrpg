@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from narrator.core.providers import BACKENDS
+
 
 class SchemaError(ValueError):
     pass
@@ -77,6 +79,22 @@ class RollRequest:
         if not isinstance(character, dict):
             raise SchemaError("character must be an object")
         return cls(session_id, action_text, rolls, sides, system_slug, character)
+
+
+@dataclass(frozen=True)
+class ModelsRequest:
+    backend: str
+    local_model: str = ""
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "ModelsRequest":
+        if not isinstance(data, dict):
+            raise SchemaError("JSON body must be an object")
+        backend = _string(data.get("backend"), "backend", max_length=40)
+        if backend not in BACKENDS:
+            raise SchemaError(f"backend must be one of {sorted(BACKENDS)}")
+        local = data.get("local_model") or ""
+        return cls(backend, _string(local, "local_model", max_length=120) if local else "")
 
 
 def error_payload(code: str, message: str, *, request_id: str) -> dict[str, Any]:

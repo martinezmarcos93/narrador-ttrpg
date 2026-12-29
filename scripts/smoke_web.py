@@ -7,7 +7,7 @@ usuarios, límites de tamaño, JSON malformado, path traversal en /static,
 cabeceras de seguridad, ausencia de stack traces y (con --llm) un turno real.
 
     python scripts/smoke_web.py            # sin LLM (rápido)
-    python scripts/smoke_web.py --llm --model qwen3:1.7b
+    python scripts/smoke_web.py --llm --backend opencode
 """
 from __future__ import annotations
 
@@ -36,7 +36,9 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--llm", action="store_true")
-    parser.add_argument("--model", default="qwen3:1.7b")
+    from narrator.core.providers import agregar_argumentos
+
+    agregar_argumentos(parser)
     args = parser.parse_args()
 
     checks: list[tuple[str, bool, str]] = []
@@ -62,9 +64,9 @@ def main() -> int:
         os.environ.pop("NARRATOR_API_KEY", None)
         llm = None
         if args.llm:
-            from narrator.core.llm_client import LLMClient
+            from narrator.core.providers import crear_cliente
 
-            llm = LLMClient(model=args.model)
+            llm = crear_cliente(args.backend, args.model)
         app = create_app(web_service=WebApplicationService(narrator, store, llm=llm))
         server = make_server("127.0.0.1", 0, app, threaded=True)
         base = f"http://127.0.0.1:{server.server_port}"

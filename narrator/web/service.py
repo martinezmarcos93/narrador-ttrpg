@@ -5,7 +5,6 @@ makes authorization/session checks explicit at the boundary.
 """
 from __future__ import annotations
 
-import os
 import threading
 from typing import Any, Callable
 
@@ -29,11 +28,17 @@ class WebApplicationService:
 
     @property
     def llm(self):
-        if self._llm is None:
-            from narrator.core.llm_client import LLMClient
+        return self._llm if self._llm is not None else self.narrator.models
 
-            self._llm = LLMClient(model=os.getenv("NARRATOR_MODEL", "qwen3:1.7b"))
-        return self._llm
+    def models_status(self) -> dict[str, Any]:
+        return self.narrator.models.estado()
+
+    def change_models(self, backend: str, local_model: str, owner: str) -> dict[str, Any]:
+        """Es una decisión del servidor entero: solo la toma quien lo administra."""
+        if owner not in (ADMIN, "local"):
+            raise PermissionError("only the administrator can change the model")
+        with self._turn_lock:  # nunca a mitad de un turno
+            return self.narrator.models.cambiar(backend, local_model)
 
     def create_session(self, *, campaign: str, system: str, owner: str = "local") -> WebSession:
         return self.sessions.create(campaign=campaign, system=system, owner=owner)

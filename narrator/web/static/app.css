@@ -29,3 +29,5 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .world { white-space:pre-wrap; color:var(--dim); font-size:.9rem; }
 .error { color:var(--red); min-height:1.5em; }
 .visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+
+.hint { color: var(--dim); font-size: 0.85rem; margin: 0.4rem 0 0; }

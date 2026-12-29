@@ -75,18 +75,18 @@ def run_playtest(
 
 
 def main():
+    from narrator.core.providers import agregar_argumentos, crear_cliente
+
     parser = argparse.ArgumentParser(description="Harness IA-vs-IA de playtest.")
     parser.add_argument("--turns", type=int, default=10)
     parser.add_argument("--archetype", default="cauteloso", choices=list(ARCHETYPES))
-    parser.add_argument("--model", default="llama3.2")
+    agregar_argumentos(parser)
     parser.add_argument("--gate", action="store_true", help="Exit code 1 si se superan umbrales.")
     parser.add_argument("--max-leak-rate", type=float, default=0.1)
     parser.add_argument("--max-dice-first-miss-rate", type=float, default=0.2)
     args = parser.parse_args()
 
-    from narrator.core.llm_client import LLMClient
-
-    llm = LLMClient(model=args.model)
+    llm = crear_cliente(args.backend, args.model)
     result = run_playtest(llm, llm, turns=args.turns, archetype=args.archetype)
 
     print(f"Turnos: {result['turns']}")

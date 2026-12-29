@@ -97,12 +97,12 @@ def play(manifest: Path, *, turns: int, narrator_llm, player_llm, archetype: str
 
 def main() -> int:
     from narrator.agents.player_agent import ARCHETYPES
-    from narrator.core.llm_client import LLMClient
+    from narrator.core.providers import agregar_argumentos, crear_cliente
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--turns", type=int, default=5)
-    parser.add_argument("--model", default="qwen3:1.7b")
+    agregar_argumentos(parser)
     parser.add_argument("--player-model")
     parser.add_argument("--archetype", default="cauteloso", choices=list(ARCHETYPES))
     parser.add_argument("--output", type=Path)
@@ -110,8 +110,8 @@ def main() -> int:
     parser.add_argument("--max-leak-rate", type=float, default=0.1)
     args = parser.parse_args()
 
-    narrator = LLMClient(model=args.model)
-    player = LLMClient(model=args.player_model or args.model)
+    narrator = crear_cliente(args.backend, args.model)
+    player = crear_cliente(args.backend, args.player_model) if args.player_model else narrator
     with tempfile.TemporaryDirectory() as tmp:
         report = play(args.manifest, turns=args.turns, narrator_llm=narrator,
                       player_llm=player, archetype=args.archetype, workdir=Path(tmp))

@@ -8,6 +8,7 @@ vault/
 
 # Configuración propia de cada máquina
 config/local.yaml
+data/preferencias.json
 
 # Estado de campaña (datos de partida en curso)
 estado_campana.yaml

@@ -9,14 +9,29 @@ sistema_activo: "vtm_v20"
 # Ruta a los archivos de sistema
 systems_path: "data/systems"
 
-# Configuración del LLM local (Ollama)
+# Quién narra. Se cambia desde la interfaz (queda en data/preferencias.json);
+# lo de acá es el valor inicial.
+#   ollama   → modelos locales; nada sale de la máquina
+#   opencode → modelos locales apagados; cascada gratuita de OpenCode
 llm:
   backend: "ollama"
-  model: "mistral:7b"        # cambiar según RAM disponible
+  model: "mistral:7b"        # si no está instalado se usa el primero que haya
+  num_ctx: 8192              # ventana de contexto de Ollama (más = más RAM)
   temperature: 0.85
   max_tokens_narrador: 600
   max_tokens_npc: 80
   base_url: "http://localhost:11434"
+  opencode:
+    # Proxy LiteLLM que usa OpenCode. El orden de la cascada y las claves de cada
+    # proveedor viven en ~/.config/opencode-free/, no en este proyecto.
+    base_url: "http://127.0.0.1:4010/v1"
+    model: "auto-free"
+    api_key_env: "LITELLM_MASTER_KEY"
+    reasoning_effort: "low"  # low | medium | high: más razonamiento, más espera
+    attempt_timeout: 20      # segundos por modelo antes de pasar al siguiente
+
+preferencias:
+  path: "data/preferencias.json"
 
 # Configuración del vault
 vault:

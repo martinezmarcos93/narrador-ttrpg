@@ -106,3 +106,31 @@ def test_clave_admin_reservada_y_fuerza_bruta_limitada(tmp_path, monkeypatch):
              for _ in range(3)]
     assert malos == [401, 401, 429]
     assert client.get("/api/v1/sessions", headers={"Authorization": "Bearer k"}).status_code == 200
+
+
+def test_cambiar_de_modelo_es_del_administrador_y_se_valida(tmp_path, monkeypatch):
+    class Modelos:
+        backend = "ollama"
+
+        def estado(self):
+            return {"backend": self.backend}
+
+        def cambiar(self, backend, local_model=""):
+            self.backend = backend
+            return self.estado()
+
+    class Motor:
+        models = Modelos()
+
+    monkeypatch.setenv("NARRATOR_API_KEY", "maestra")
+    store = WebStore(tmp_path / "w.db")
+    _, ana = store.crear_clave("ana")
+    client = create_app(web_service=WebApplicationService(Motor(), store)).test_client()
+
+    def cambiar(clave, backend="opencode"):
+        return client.put("/api/v1/models", json={"backend": backend},
+                          headers={"Authorization": f"Bearer {clave}"})
+
+    assert cambiar(ana).status_code == 403 and Motor.models.backend == "ollama"
+    assert cambiar("maestra", "otro").status_code == 400
+    assert cambiar("maestra").json == {"backend": "opencode"}

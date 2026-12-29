@@ -20,6 +20,7 @@ from werkzeug.exceptions import HTTPException
 from narrator.core.narrator_service import NarratorService
 from narrator.web.schemas import (
     CreateSessionRequest,
+    ModelsRequest,
     RollRequest,
     SchemaError,
     TurnRequest,
@@ -190,6 +191,15 @@ def create_app(
             "status": service.world_status(session_id, request.owner),
         })
 
+    @app.get("/api/v1/models")
+    def models_status():
+        return jsonify(service.models_status())
+
+    @app.put("/api/v1/models")
+    def change_models():
+        payload = ModelsRequest.from_dict(request.get_json(silent=True))
+        return jsonify(service.change_models(payload.backend, payload.local_model, request.owner))
+
     @app.post("/api/v1/rolls/resolve")
     def resolve_roll():
         payload = RollRequest.from_dict(request.get_json(silent=True))
@@ -236,6 +246,12 @@ def create_app(
         return jsonify(error_payload(
             "invalid_request", str(exc), request_id=request.request_id
         )), 400
+
+    @app.errorhandler(PermissionError)
+    def forbidden_error(exc):
+        return jsonify(error_payload(
+            "forbidden", str(exc), request_id=request.request_id
+        )), 403
 
     @app.errorhandler(LookupError)
     def not_found_error(exc):
