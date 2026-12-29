@@ -6,7 +6,7 @@ from pathlib import Path
 from narrator.core.narrator_service import NarratorService
 
 ROOT = Path(__file__).resolve().parent.parent
-UI_FILES = [ROOT / "narrator" / "app.py", *sorted((ROOT / "narrator" / "web").glob("*.py"))]
+UI_FILES = sorted((ROOT / "narrator" / "web").glob("*.py"))
 FORBIDDEN_ATTRS = {"orchestrator", "_orchestrator"}
 FORBIDDEN_CORE_ATTRS = {"retriever", "builder", "scenes", "pacing_agent", "causality"}
 

@@ -1,4 +1,9 @@
-from narrator.app import detect_system
+from functools import partial
+
+from narrator import resolve_path
+from narrator.core.system_detection import detect_system as _detect
+
+detect_system = partial(_detect, systems_path=resolve_path("data/systems"))
 
 
 def test_detect_vampiro():
