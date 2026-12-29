@@ -259,6 +259,11 @@ Ver [CONTRIBUTING.md](CONTRIBUTING.md) para el flujo de ramas, convenciones de c
 
 ## Problemas comunes
 
+**Narrar sin modelos locales:** elegí «OpenCode: cascada gratuita» en el selector de modelos
+(web o GUI). Necesita el proxy `litellm-opencode` activo y la variable `LITELLM_MASTER_KEY`.
+Ollama queda apagado y el texto de la partida sale de tu computadora hacia proveedores que
+pueden usarlo para entrenar.
+
 **Sin Ollama:** Asegurate de que Ollama esté corriendo (`ollama serve`)
 
 **GUI no abre:** Verificá Dear PyGui (`pip install dearpygui`)

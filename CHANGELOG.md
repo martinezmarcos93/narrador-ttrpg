@@ -6,6 +6,22 @@ versionado [semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### Modelos locales o cascada de OpenCode (rama `claude/etapa-1b-modelos-opencode`)
+- Se pueden apagar los modelos locales y narrar con la cascada gratuita de OpenCode,
+  desde la web, la GUI o `config.yaml`. Ver `docs/adr/ADR-2026-12-29-modelos-locales-o-cascada.md`.
+- Un modelo configurado que no está instalado ya no rompe: se usa el primero disponible.
+- Llegar a un lugar que el modelo olvidó declarar actualiza la escena.
+
+### Reparación del motor (rama `claude/etapa-1-reparar`)
+- Turno transaccional: si el modelo falla, el turno no ocurrió.
+- El contexto se reparte entre capas; la búsqueda por palabras ignora tildes.
+- Las propuestas se rescatan ítem por ítem; los hechos pueden cambiar y guardan historial.
+- Los secretos se redactan antes de mostrarse, también en vivo.
+- Árbitro por palabra completa; críticos y pifias de CoC 7e y grados de Pathfinder 2e.
+- Memoria sin huecos entre la ventana reciente y los resúmenes; PDF leído entero.
+- Cargar una campaña parte de un estado en blanco (`--reemplazar` guarda una copia).
+- Web: la tirada llega al turno siguiente, turnos simultáneos en orden, clave `admin` reservada.
+
 ### Barrido 2026-10-19/20 (rama `claude/barrido-2026-10-19`)
 
 #### Arreglado
