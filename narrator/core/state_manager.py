@@ -13,6 +13,10 @@ import yaml
 from narrator.core.initiative import InitiativeQueue
 from narrator.logger import logger
 
+# Variantes en C de safe_load/safe_dump: el estado se escribe en cada turno.
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
 
 class StateManager:
     def __init__(self, state_path: str = "./estado_campana.yaml"):
@@ -169,7 +173,7 @@ class StateManager:
             return False
         try:
             with open(self.path, encoding="utf-8") as f:
-                loaded = yaml.safe_load(f) or {}
+                loaded = yaml.load(f, Loader=_LOADER) or {}
             if not isinstance(loaded, dict):
                 raise ValueError(
                     f"la raíz del estado debe ser un mapa, no {type(loaded).__name__}"
@@ -246,11 +250,12 @@ class StateManager:
         )
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                # safe_dump: el estado se relee con safe_load; un objeto Python
+                # Dumper seguro: el estado se relee con safe_load; un objeto Python
                 # serializado con tags !!python/* dejaría el archivo ilegible.
-                yaml.safe_dump(
+                yaml.dump(
                     self.data,
                     f,
+                    Dumper=_DUMPER,
                     allow_unicode=True,
                     default_flow_style=False,
                     sort_keys=False,
@@ -264,17 +269,19 @@ class StateManager:
             except OSError:
                 pass
             raise
+
     def save(self):
         if self._batch_depth > 0:
             self._save_pending = True
             return
         self._save_now()
 
-    def get_turn_context_text(self) -> str:
+    def get_turn_context_text(self, *, for_prompt: bool = False) -> str:
         """Resumen determinista del estado mutable que puede afectar este turno.
 
         Esta capa tiene precedencia sobre conocimiento recuperado: representa
-        el estado vivo de la campaña, no una fuente de lore.
+        el estado vivo de la campaña, no una fuente de lore. Con ``for_prompt``
+        omite lo que el prompt ya lleva en una sección propia (combate).
         """
         meta = self.data.get("meta", {})
         escena = self.data.get("escena_actual", {})
@@ -302,7 +309,7 @@ class StateManager:
                 + (f" | facción: {item.get('faccion')}" if item.get('faccion') else "")
                 for item in active_fronts[:8]
             ))
-        clocks = self.get_clocks_summary()
+        clocks = self.get_clocks_summary(exclude={f.get("reloj", f["nombre"]) for f in active_fronts})
         if clocks:
             lines.append("Relojes:\n" + clocks)
         pending = self.get_pending_consequences()
@@ -319,7 +326,7 @@ class StateManager:
         # Legacy hechos_conocidos are intentionally excluded from this
         # perspective-neutral state context; KnowledgeVisibility decides what
         # the narrator may actually know.
-        combat = self.get_combat_status_text()
+        combat = "" if for_prompt else self.get_combat_status_text()
         if combat:
             lines.append("Combate: " + combat)
         return "\n".join(lines)
@@ -493,6 +500,16 @@ class StateManager:
         entry = self.data.get("hechos_conocidos", {}).get(key)
         return entry.get("valor", default) if isinstance(entry, dict) else default
 
+    def get_narrated_facts_text(self, limit: int = 24) -> str:
+        """Hechos que el propio narrador estableció en la ficción (su memoria).
+        Los de otra fuente siguen la política de perspectivas (KnowledgeVisibility)."""
+        facts = [
+            f"{key}={entry.get('valor')}"
+            for key, entry in self.data.get("hechos_conocidos", {}).items()
+            if isinstance(entry, dict) and entry.get("fuente") == "narrative_proposal"
+        ]
+        return ", ".join(facts[-max(0, int(limit)):])
+
     # ── Trazabilidad de turnos ─────────────────────────────────
     def record_turn(self, contract: dict) -> None:
         """Persiste un resumen técnico del turno sin almacenar el prompt completo."""
@@ -534,11 +551,24 @@ class StateManager:
 
         for key, value in proposal.facts.items():
             before = self.get_known_fact(key, None)
-            self.data.setdefault("hechos_conocidos", {})[str(key).strip()] = {
+            entry = {
                 "valor": value,
                 "fuente": "narrative_proposal",
                 "sesion": self.get_session_number(),
             }
+            previous = self.data.setdefault("hechos_conocidos", {}).get(str(key).strip())
+            if isinstance(previous, dict):
+                history = list(previous.get("historial", []))
+                if before != value:
+                    history.append({
+                        "valor": before, "sesion": previous.get("sesion"),
+                        "hasta_turno": self.data["escena_actual"].get("turno_narrativo", 0),
+                    })
+                if history:
+                    entry["historial"] = history[-10:]
+                # Reinsertar: el orden refleja qué hecho se tocó último.
+                del self.data["hechos_conocidos"][str(key).strip()]
+            self.data["hechos_conocidos"][str(key).strip()] = entry
             changes.append(f"fact:{key} {before!r} -> {value!r}")
 
         for event in proposal.events:
@@ -697,8 +727,10 @@ class StateManager:
                     delta = int(effect.get("delta", 0))
                 except (TypeError, ValueError):
                     continue
+                from narrator.core.fronts import change_clock
+
                 before = int(clock.get("llenos", 0))
-                clock["llenos"] = min(max(0, before + delta), int(clock.get("segmentos", 6)))
+                change_clock(self, name, delta, actor="CausalityEngine")
                 changes.append(f"causal:clock:{name} {before}->{clock['llenos']}")
 
         self._append_event(
@@ -727,6 +759,7 @@ class StateManager:
     def increment_turn(self):
         sc = self.data["escena_actual"]
         sc["turno_narrativo"] = sc.get("turno_narrativo", 0) + 1
+        self.save()
 
     # ── Combate (cola de iniciativa) ──────────────────────────
     def start_combat(self, combatientes: "list[tuple[str, int]]") -> None:
@@ -795,13 +828,15 @@ class StateManager:
         clock = self.data["relojes"].get(name, {})
         return clock.get("llenos", 0) >= clock.get("segmentos", 6)
 
-    def get_clocks_summary(self) -> str:
-        """Texto compacto de todos los relojes para el contexto."""
+    def get_clocks_summary(self, *, exclude=frozenset()) -> str:
+        """Texto compacto de los relojes para el contexto."""
         relojes = self.data.get("relojes", {})
         if not relojes:
             return ""
         lines = []
         for name, c in relojes.items():
+            if name in exclude:
+                continue
             bar = "█" * c.get("llenos", 0) + "░" * (c.get("segmentos", 6) - c.get("llenos", 0))
             lines.append(f"  {name}: [{bar}] {c.get('descripcion', '')}")
         return "\n".join(lines)

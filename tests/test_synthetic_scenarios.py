@@ -63,7 +63,7 @@ def test_synthetic_secret_does_not_leak_into_narrator_context(tmp_path):
     assert "pista_ritual=True" in visible
 
 
-def test_synthetic_conflicting_fact_is_blocked_before_state_mutation(tmp_path):
+def test_synthetic_fact_change_is_reported_and_validation_never_mutates(tmp_path):
     state = StateManager(str(tmp_path / "estado.yaml"))
     state.set_known_fact("puerta", "cerrada")
     validator = ContinuityValidator(state)
@@ -72,6 +72,6 @@ def test_synthetic_conflicting_fact_is_blocked_before_state_mutation(tmp_path):
         "events": [],
         "npc_presence": {},
     })
-    assert not report.valid
-    assert any(issue.code == "fact_conflict" for issue in report.errors)
+    assert report.valid
+    assert any(issue.code == "fact_changed" for issue in report.issues)
     assert state.get_known_fact("puerta") == "cerrada"

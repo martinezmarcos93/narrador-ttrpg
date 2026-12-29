@@ -3,13 +3,20 @@ from narrator.core.proposal_executor import ProposalExecutor
 from narrator.core.state_manager import StateManager
 
 
-def test_executor_rejects_conflicting_proposal(tmp_path):
+def test_executor_rejects_whole_proposal_with_one_invalid_item(tmp_path):
     state = StateManager(str(tmp_path / "estado.yaml"))
     state.set_known_fact("puerta", "cerrada")
     executor = ProposalExecutor(state)
-    result = executor.execute({"facts": {"puerta": "abierta"}})
+    raw = {"facts": {"puerta": "abierta"}, "clock_changes": [{"name": "inexistente", "delta": 1}]}
+    result = executor.execute(raw)
     assert not result.applied
     assert result.changes == []
+    assert state.get_known_fact("puerta") == "cerrada"
+    # El rescate separa lo válido de lo inválido sin tocar el estado.
+    accepted, rejected = executor.salvage(raw)
+    assert accepted == {"facts": {"puerta": "abierta"}}
+    assert [r["key"] for r in rejected] == ["clock_changes"]
+    assert state.get_known_fact("puerta") == "cerrada"
 
 
 def test_executor_applies_valid_campaign_proposal(tmp_path):

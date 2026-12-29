@@ -172,9 +172,11 @@ class ContinuityValidator:
             existing = self.state.get_known_fact(str(key), None)
             if existing is not None and existing != value:
                 issues.append(ContinuityIssue(
-                    "fact_conflict",
-                    "error",
-                    f"El hecho '{key}' ya está establecido como {existing!r}; propuesta: {value!r}.",
+                    # Aviso, no error: las puertas se abren. El valor anterior
+                    # queda en el historial del hecho.
+                    "fact_changed",
+                    "warning",
+                    f"El hecho '{key}' pasa de {existing!r} a {value!r}.",
                 ))
 
     def _check_events(self, events: Any, issues: list[ContinuityIssue]) -> None:

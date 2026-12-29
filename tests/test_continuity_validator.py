@@ -2,14 +2,14 @@ from narrator.core.continuity_validator import ContinuityValidator
 from narrator.core.state_manager import StateManager
 
 
-def test_continuity_rejects_fact_conflict(tmp_path):
+def test_continuity_warns_when_a_fact_changes(tmp_path):
     state = StateManager(str(tmp_path / "estado.yaml"))
     state.set_known_fact("puerta_norte", "cerrada")
     report = ContinuityValidator(state).validate({
         "facts": {"puerta_norte": "abierta"},
     })
-    assert not report.valid
-    assert report.errors[0].code == "fact_conflict"
+    assert report.valid
+    assert [i.code for i in report.issues] == ["fact_changed"]
 
 
 def test_continuity_warns_duplicate_event(tmp_path):

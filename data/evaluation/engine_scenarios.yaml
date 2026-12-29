@@ -29,7 +29,7 @@ scenarios:
   propuesta_invalida:
     metric: proposal_validity
     tests: ["tests/test_ttrpg_regression_scenarios.py::test_invalid_proposal_does_not_mutate_state",
-            "tests/test_synthetic_scenarios.py::test_synthetic_conflicting_fact_is_blocked_before_state_mutation"]
+            "tests/test_proposal_executor.py::test_executor_rejects_whole_proposal_with_one_invalid_item"]
   rollback:
     metric: rollback_correctness
     tests: ["tests/test_proposal_executor.py::test_executor_rolls_back_state_character_and_entities",

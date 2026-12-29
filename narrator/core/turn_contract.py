@@ -40,6 +40,7 @@ class TurnContract:
     intent: str = ""
     intent_details: dict[str, Any] = field(default_factory=dict)
     rule_need: str = ""
+    advances_fiction: bool = True
     retrieved_context: str = ""
     retrieval_metrics: dict[str, Any] = field(default_factory=dict)
     causal_metrics: dict[str, Any] = field(default_factory=dict)
@@ -115,6 +116,8 @@ class TurnContract:
         validation = payload.get("validation") or {}
         if validation and not validation.get("valid", True):
             self.record_error("proposal_validation_failed")
+        if payload.get("rejected"):
+            self.state_delta["proposal_rejected"] = list(payload["rejected"])
         if payload.get("applied"):
             self.record_source("ProposalExecutor")
         elif payload:

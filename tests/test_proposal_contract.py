@@ -12,7 +12,7 @@ def test_proposal_contract_rejects_unknown_keys():
         raise AssertionError("expected ValueError")
 
 
-def test_proposal_validator_rejects_conflicting_fact(tmp_path):
+def test_proposal_validator_reports_every_problem(tmp_path):
     state = StateManager(str(tmp_path / "estado.yaml"))
     state.set_known_fact("puerta", "cerrada")
     proposal = NarrativeProposal.from_dict({
@@ -22,7 +22,8 @@ def test_proposal_validator_rejects_conflicting_fact(tmp_path):
     })
     report = ProposalValidator(ContinuityValidator(state)).validate(proposal)
     assert not report.valid
-    assert any(issue.code == "fact_conflict" for issue in report.errors)
+    assert [issue.code for issue in report.errors] == ["unknown_clock"]
+    assert any(issue.code == "fact_changed" for issue in report.issues)
 
 
 def test_proposal_contract_roundtrip():

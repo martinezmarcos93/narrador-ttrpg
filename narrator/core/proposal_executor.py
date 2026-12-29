@@ -137,6 +137,59 @@ class ProposalExecutor:
             except Exception as close_exc:
                 logger.error("No se pudo cerrar el batch tras rollback: %s", close_exc, exc_info=True)
 
+    # Primero lo que otros ítems pueden referenciar (un NPC nuevo antes de
+    # ponerlo en escena); el resto, en orden estable.
+    _SALVAGE_ORDER = (
+        "npcs", "locations", "facts", "events", "npc_presence", "scene_changes",
+        "relations", "clock_changes", "discoveries", "consequences", "character_changes",
+    )
+
+    def check(self, raw: dict[str, Any]) -> list[str]:
+        """Motivos de rechazo de ``raw`` sin ejecutar nada ([] si es válida)."""
+        try:
+            proposal = NarrativeProposal.from_dict(raw)
+        except (TypeError, ValueError) as exc:
+            return [str(exc)]
+        report = self.validator.validate(proposal)
+        self._validate_character_changes(proposal, report)
+        return [i.message for i in report.issues if i.severity == "error"]
+
+    def salvage(self, raw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Separa ítem por ítem lo válido de lo inválido: (propuesta, rechazados).
+
+        Un campo mal escrito por el modelo no debe perder el resto del turno.
+        """
+        if not isinstance(raw, dict):
+            return {}, [{"key": "", "item": raw, "reasons": ["La propuesta debe ser un objeto."]}]
+        accepted: dict[str, Any] = {}
+        rejected = [
+            {"key": key, "item": raw[key], "reasons": [f"Clave de propuesta no permitida: {key}"]}
+            for key in raw if key not in self._SALVAGE_ORDER
+        ]
+        for key in self._SALVAGE_ORDER:
+            value = raw.get(key)
+            if not value:
+                continue
+            if isinstance(value, dict):
+                parts = [{k: v} for k, v in value.items()]
+            elif isinstance(value, list):
+                parts = [[item] for item in value]
+            else:
+                parts = [value]
+            for part in parts:
+                if isinstance(part, dict) and isinstance(accepted.get(key, {}), dict):
+                    candidate = {**accepted.get(key, {}), **part}
+                elif isinstance(part, list):
+                    candidate = [*accepted.get(key, []), *part]
+                else:
+                    candidate = part
+                reasons = self.check({**accepted, key: candidate})
+                if reasons:
+                    rejected.append({"key": key, "item": part, "reasons": reasons})
+                else:
+                    accepted[key] = candidate
+        return accepted, rejected
+
     def execute(
         self,
         raw: dict[str, Any],
