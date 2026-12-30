@@ -5,7 +5,9 @@
 
 **Bloqueos:** ninguno.
 
-**Preguntas abiertas:** ninguna.
+**Archivos en curso:** ninguno.
 
-**Sin verificar:** partida con un modelo local de 7B; fichas detalladas de CoC, D&D y Pathfinder; la pantalla de partida en un celular.
+**Preguntas abiertas:** ¿`npc_acciones` (`data/systems/`, ya no lo lee nadie) se conecta a `world_agent` o se saca?
+
+**Sin verificar:** partida con un modelo local de 7B; carga de PDF desde el navegador; fichas detalladas de CoC, D&D y Pathfinder; la pantalla de partida en un celular.
 <!-- /PUNTO-DE-CONTROL -->
