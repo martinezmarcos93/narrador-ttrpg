@@ -311,35 +311,3 @@ class PromptBuilder:
             )
 
         return "\n\n".join(sections)
-
-    # ── Prompt de decisión de NPC ─────────────────────────────
-    def build_npc_action_prompt(
-        self,
-        system_slug: str,
-        npc_data: dict,
-        world_state: str,
-    ) -> str:
-        sys = self.load_system(system_slug)
-        action_pool = sys.get("npc_acciones", [
-            "observar y esperar",
-            "reunirse con aliados",
-            "avanzar agenda propia",
-            "recolectar información",
-        ])
-        acciones_str = "\n".join(f"  {i+1}. {a}" for i, a in enumerate(action_pool))
-
-        npc_name = npc_data.get("nombre", "NPC desconocido")
-        npc_agenda = npc_data.get("agenda", npc_data.get("rol", "agenda desconocida"))
-        npc_faction = npc_data.get("clan", npc_data.get("faccion", npc_data.get("afiliacion", "")))
-
-        return (
-            f"Simulador de comportamiento de personaje.\n\n"
-            f"NPC: {npc_name}"
-            + (f" ({npc_faction})" if npc_faction else "")
-            + f"\nAgenda: {npc_agenda}\n"
-            f"Estado del mundo: {world_state}\n\n"
-            f"Elegí UNA acción de la lista y explicá brevemente cómo la ejecuta este NPC:\n"
-            f"{acciones_str}\n\n"
-            f"Respondé EXACTAMENTE con este formato:\n"
-            f"ACCIÓN: [nombre de la acción] | DESCRIPCIÓN: [cómo la ejecuta, máximo 25 palabras]"
-        )

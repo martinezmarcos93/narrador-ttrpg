@@ -5,8 +5,7 @@
 
 **Bloqueos:** ninguno.
 
-**Preguntas abiertas:**
-- ¿Conservar `tts_engine`, `npc_routines` y `character_card`? Solo los usan sus tests.
+**Preguntas abiertas:** ninguna.
 
 **Sin verificar:** partida con un modelo local de 7B; fichas detalladas de CoC, D&D y Pathfinder; la pantalla de partida en un celular.
 <!-- /PUNTO-DE-CONTROL -->

@@ -6,7 +6,10 @@ versionado [semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
-## [0.7.0] - sin fusionar
+- **Retirado:** código que ninguna parte del programa usaba: `tts_engine` (voz), `npc_routines`
+  y `character_card` (tarjetas SillyTavern), con sus tests y la dependencia opcional `voice`.
+
+## [0.7.0] - 2026-12-29
 
 ### Web completa (rama `claude/etapa-3-web`)
 - Campañas, partidas que se retoman, ficha, planilla y manuales en PDF, dados del servidor,

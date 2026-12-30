@@ -26,7 +26,7 @@ ollama pull nomic-embed-text
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev,semantic]"     # editable: los packs y el cerebro viven en el repo
-pytest -q                            # ~670 tests, sin red ni LLM
+pytest -q                            # ~660 tests, sin red ni LLM
 ```
 
 ### 3. Ejecutar
@@ -169,7 +169,6 @@ narrador-ttrpg/
 │       ├── orchestrator.py    ← coordinador central (Python puro, sin LLM)
 │       ├── extractor_agent.py ← PDF → vault + indexación semántica
 │       ├── narrator_agent.py  ← post-procesamiento de respuestas
-│       ├── npc_routines.py    ← simulación de NPCs entre sesiones
 │       └── world_agent.py     ← avance autónomo del mundo (downtime)
 ├── data/
 │   └── systems/               ← configs YAML por sistema de juego
